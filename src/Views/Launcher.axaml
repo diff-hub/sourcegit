@@ -29,7 +29,7 @@
     <Grid Grid.Row="0" ColumnDefinitions="Auto,32,32,*,Auto,Auto">
       <!-- Bottom border -->
       <Border Grid.Column="0" Grid.ColumnSpan="6"
-              BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Brush.Border0}"
+              BorderThickness="0,0,0,2" BorderBrush="{Binding ActiveWorkspace.Brush}"
               Background="{DynamicResource Brush.TitleBar}"
               DoubleTapped="MaximizeOrRestoreWindow"
               PointerPressed="BeginMoveWindow"/>
