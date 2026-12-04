@@ -75,7 +75,7 @@ namespace SourceGit.ViewModels
             if (_selectedPage != null)
                 _launcher.ActivePage = _selectedPage;
             else if (_selectedRepo != null)
-                _launcher.OpenRepositoryInTab(_selectedRepo, null);
+                _launcher.OpenRepositoryInOwnerWorkspace(_selectedRepo);
         }
 
         private void UpdateVisible()
