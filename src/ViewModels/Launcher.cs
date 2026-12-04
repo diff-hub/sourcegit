@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 
 using Avalonia.Collections;
 using Avalonia.Threading;
@@ -295,6 +296,28 @@ namespace SourceGit.ViewModels
             };
 
             OpenRepositoryInTab(node, null);
+        }
+
+        // If the repository is not open here but belongs to another workspace,
+        // switch to that workspace instead of adding it to the current one.
+        public void OpenRepositoryInOwnerWorkspace(RepositoryNode node)
+        {
+            var id = Normalize(node.Id);
+            var inCurrent = Pages.Any(p => p.Node.Id == node.Id) ||
+                _activeWorkspace.Repositories.Any(r => Normalize(r) == id);
+
+            if (!inCurrent)
+            {
+                var owner = Preferences.Instance.Workspaces.Find(w =>
+                    w != _activeWorkspace && w.Repositories.Any(r => Normalize(r) == id));
+
+                if (owner != null)
+                    SwitchWorkspace(owner);
+            }
+
+            OpenRepositoryInTab(node, null);
+
+            static string Normalize(string path) => path.Replace('\\', '/').TrimEnd('/');
         }
 
         public void OpenRepositoryInTab(RepositoryNode node, LauncherPage page)
