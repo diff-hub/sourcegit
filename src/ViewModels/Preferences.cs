@@ -468,6 +468,12 @@ namespace SourceGit.ViewModels
             set;
         } = [];
 
+        public Dictionary<string, string> CustomHotkeys
+        {
+            get;
+            set;
+        } = new();
+
         public AvaloniaList<AI.Service> OpenAIServices
         {
             get;

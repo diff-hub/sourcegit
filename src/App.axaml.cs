@@ -273,7 +273,32 @@ namespace SourceGit
                 if (TryLaunchAsAskpass(desktop))
                     return;
 
+                if (OperatingSystem.IsMacOS())
+                {
+                    UpdateNativeMenuGestures();
+                    Models.HotkeyCommands.Changed += UpdateNativeMenuGestures;
+                }
+
                 TryLaunchAsNormal(desktop);
+            }
+        }
+
+        private void UpdateNativeMenuGestures()
+        {
+            if (NativeMenu.GetMenu(this) is not { } menu)
+                return;
+
+            foreach (var item in menu.Items)
+            {
+                if (item is not NativeMenuItem menuItem)
+                    continue;
+
+                if (menuItem.Command == OpenPreferencesCommand)
+                    menuItem.Gesture = Models.HotkeyCommands.Get(Models.HotkeyCommands.OpenPreferences)?.ToGesture();
+                else if (menuItem.Command == OpenHotkeysCommand)
+                    menuItem.Gesture = Models.HotkeyCommands.Get(Models.HotkeyCommands.ShowHotkeys)?.ToGesture();
+                else if (menuItem.Command == QuitCommand)
+                    menuItem.Gesture = Models.HotkeyCommands.Get(Models.HotkeyCommands.Quit)?.ToGesture();
             }
         }
         #endregion

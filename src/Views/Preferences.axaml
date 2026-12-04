@@ -972,6 +972,93 @@
             </ContentControl>
           </Grid>
         </TabItem>
+        <TabItem>
+          <TabItem.Header>
+            <TextBlock Classes="tab_header" Text="{DynamicResource Text.Preferences.Shortcuts}"/>
+          </TabItem.Header>
+
+          <Grid Margin="8" RowDefinitions="Auto,*,Auto" Width="640">
+            <TextBlock Grid.Row="0"
+                       Text="{DynamicResource Text.Preferences.Shortcuts.Tip}"
+                       Foreground="{DynamicResource Brush.FG2}"
+                       TextWrapping="Wrap"/>
+
+            <ScrollViewer Grid.Row="1" Height="420" Margin="0,4,0,0" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Orientation="Vertical" Margin="0,0,12,0">
+                <TextBlock Classes="bold" Margin="0,12,0,4" Text="{DynamicResource Text.Hotkeys.Global}" Foreground="{DynamicResource Brush.FG2}"/>
+                <ItemsControl ItemsSource="{Binding #ThisControl.GlobalHotkeys}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="vm:HotkeySetting">
+                      <Grid Height="28" ColumnDefinitions="*,190,24,24">
+                        <TextBlock Grid.Column="0" Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <Button Grid.Column="1"
+                                Classes="flat"
+                                Height="24"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                Content="{Binding Display}"
+                                FontWeight="{Binding IsRecording, Converter={x:Static c:BoolConverters.IsBoldToFontWeight}}"
+                                Click="OnStartRecordHotkey"/>
+                        <Path Grid.Column="2"
+                              Width="14" Height="14"
+                              Data="{StaticResource Icons.Conflict}"
+                              Fill="DarkOrange"
+                              IsVisible="{Binding HasConflicts}"
+                              ToolTip.Tip="{Binding Conflicts}"/>
+                        <Button Grid.Column="3"
+                                Classes="icon_button"
+                                IsVisible="{Binding IsCustomized}"
+                                ToolTip.Tip="{DynamicResource Text.Preferences.Shortcuts.Reset}"
+                                Click="OnResetHotkey">
+                          <Path Width="12" Height="12" Data="{StaticResource Icons.Undo}"/>
+                        </Button>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Classes="bold" Margin="0,12,0,4" Text="{DynamicResource Text.Hotkeys.Repo}" Foreground="{DynamicResource Brush.FG2}"/>
+                <ItemsControl ItemsSource="{Binding #ThisControl.RepositoryHotkeys}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="vm:HotkeySetting">
+                      <Grid Height="28" ColumnDefinitions="*,190,24,24">
+                        <TextBlock Grid.Column="0" Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <Button Grid.Column="1"
+                                Classes="flat"
+                                Height="24"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                Content="{Binding Display}"
+                                FontWeight="{Binding IsRecording, Converter={x:Static c:BoolConverters.IsBoldToFontWeight}}"
+                                Click="OnStartRecordHotkey"/>
+                        <Path Grid.Column="2"
+                              Width="14" Height="14"
+                              Data="{StaticResource Icons.Conflict}"
+                              Fill="DarkOrange"
+                              IsVisible="{Binding HasConflicts}"
+                              ToolTip.Tip="{Binding Conflicts}"/>
+                        <Button Grid.Column="3"
+                                Classes="icon_button"
+                                IsVisible="{Binding IsCustomized}"
+                                ToolTip.Tip="{DynamicResource Text.Preferences.Shortcuts.Reset}"
+                                Click="OnResetHotkey">
+                          <Path Width="12" Height="12" Data="{StaticResource Icons.Undo}"/>
+                        </Button>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+
+            <Button Grid.Row="2"
+                    Classes="flat"
+                    Height="28"
+                    Margin="0,8,0,0"
+                    HorizontalAlignment="Right"
+                    Content="{DynamicResource Text.Preferences.Shortcuts.ResetAll}"
+                    Click="OnResetAllHotkeys"/>
+          </Grid>
+        </TabItem>
       </TabControl>
     </Border>
   </Grid>

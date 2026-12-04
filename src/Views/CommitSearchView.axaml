@@ -21,7 +21,7 @@
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
             <TextBlock Text="{DynamicResource Text.Repository.Search.Back}" VerticalAlignment="Center"/>
             <TextBlock Margin="16,0,0,0"
-                       Text="{OnPlatform Ctrl+Shift+F, macOS=⌘+⇧+F}"
+                       v:HotkeyBinding.Text="ToggleSearchCommits"
                        FontSize="11"
                        Foreground="{DynamicResource MenuFlyoutItemKeyboardAcceleratorTextForeground}"
                        VerticalAlignment="Center"/>

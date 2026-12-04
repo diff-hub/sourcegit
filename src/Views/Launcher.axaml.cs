@@ -131,47 +131,38 @@ namespace SourceGit.Views
             if (DataContext is not ViewModels.Launcher vm)
                 return;
 
-            // Check for AltGr (which is detected as Ctrl+Alt)
-            bool isAltGr = e.KeyModifiers.HasFlag(KeyModifiers.Control) &&
-                           e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-
-            // Skip hotkey processing if AltGr is pressed
-            if (isAltGr)
-            {
-                base.OnKeyDown(e);
-                return;
-            }
+            // Shortcuts are matched exactly (including modifiers), so AltGr (reported as Ctrl+Alt) only
+            // triggers a command when the user explicitly bound a Ctrl+Alt shortcut to it.
+            var page = vm.ActivePage;
+            var repo = page?.Data as ViewModels.Repository;
 
             // Register hotkeys for Windows/Linux (macOS has registered these keys in system menu bar)
-            var isMacOS = OperatingSystem.IsMacOS();
-            var cmdKey = isMacOS ? KeyModifiers.Meta : KeyModifiers.Control;
-            if (!isMacOS)
+            if (!OperatingSystem.IsMacOS())
             {
-                if (e is { KeyModifiers: KeyModifiers.Control, Key: Key.OemComma })
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.OpenPreferences, e))
                 {
+                    e.Handled = true;
                     await this.ShowDialogAsync(new Preferences());
-                    e.Handled = true;
                     return;
                 }
 
-                if (e is { KeyModifiers: KeyModifiers.None, Key: Key.F1 })
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.ShowHotkeys, e))
                 {
-                    await this.ShowDialogAsync(new Hotkeys());
                     e.Handled = true;
+                    await this.ShowDialogAsync(new Hotkeys());
                     return;
                 }
 
-                if (e is { KeyModifiers: KeyModifiers.Control, Key: Key.Q })
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.Quit, e))
                 {
                     App.Quit(0);
                     return;
                 }
             }
 
-            // Ctrl+` to open terminal. On macOS, Cmd+` is used to switch between windows
-            if (e is { Key: Key.OemTilde, KeyModifiers: KeyModifiers.Control })
+            if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.OpenTerminal, e))
             {
-                if (vm.ActivePage.Data is ViewModels.Repository repo)
+                if (repo != null)
                     Native.OS.OpenTerminal(repo.FullPath);
                 else
                     ViewModels.Welcome.Instance.OpenTerminal();
@@ -187,10 +178,9 @@ namespace SourceGit.Views
                     vm.CommandPalette = null;
                     e.Handled = true;
                 }
-                else if (vm.ActivePage.Data is ViewModels.Repository repo
+                else if (repo != null
                     && vm.CommandPalette is ViewModels.LauncherPagesCommandPalette
-                    && e.Key == Key.P
-                    && e.KeyModifiers == (cmdKey | KeyModifiers.Shift))
+                    && Models.HotkeyCommands.Matches(Models.HotkeyCommands.OpenCommandPalette, e))
                 {
                     vm.CommandPalette = new ViewModels.RepositoryCommandPalette(repo);
                     e.Handled = true;
@@ -199,120 +189,137 @@ namespace SourceGit.Views
                 return;
             }
 
-            if (e.KeyModifiers.HasFlag(cmdKey))
+            if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.CloseTab, e))
             {
-                if (e.Key == Key.W)
-                {
-                    vm.CloseTab(null);
-                    e.Handled = true;
-                    return;
-                }
-
-                if (e.Key == Key.R)
-                {
-                    if (vm.ActivePage.Data is not ViewModels.Welcome)
-                        vm.AddNewTab();
-
-                    ViewModels.Welcome.Instance.Clone();
-                    e.Handled = true;
-                    return;
-                }
-
-                if (e.Key == Key.L)
-                {
-                    if (vm.ActivePage.Data is not ViewModels.Welcome)
-                        vm.AddNewTab();
-
-                    ViewModels.Welcome.Instance.OpenLocalRepository();
-                    e.Handled = true;
-                    return;
-                }
-
-                if (e.Key == Key.T && e.KeyModifiers == cmdKey)
-                {
-                    vm.AddNewTab();
-                    e.Handled = true;
-                    return;
-                }
-
-                if ((isMacOS && e.KeyModifiers.HasFlag(KeyModifiers.Alt) && e.Key == Key.Right) ||
-                    (!isMacOS && !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && e.Key == Key.Tab))
-                {
-                    vm.GotoNextTab();
-                    e.Handled = true;
-                    return;
-                }
-
-                if ((isMacOS && e.KeyModifiers.HasFlag(KeyModifiers.Alt) && e.Key == Key.Left) ||
-                    (!isMacOS && e.KeyModifiers.HasFlag(KeyModifiers.Shift) && e.Key == Key.Tab))
-                {
-                    vm.GotoPrevTab();
-                    e.Handled = true;
-                    return;
-                }
-
-                if (vm.ActivePage.Data is ViewModels.Repository repo)
-                {
-                    switch (e.Key)
-                    {
-                        case Key.D1 or Key.NumPad1:
-                            repo.SelectedViewIndex = 0;
-                            e.Handled = true;
-                            return;
-                        case Key.D2 or Key.NumPad2:
-                            repo.SelectedViewIndex = 1;
-                            e.Handled = true;
-                            return;
-                        case Key.D3 or Key.NumPad3:
-                            repo.SelectedViewIndex = 2;
-                            e.Handled = true;
-                            return;
-                        case Key.P when e.KeyModifiers.HasFlag(KeyModifiers.Shift):
-                            vm.CommandPalette = new ViewModels.RepositoryCommandPalette(repo);
-                            e.Handled = true;
-                            return;
-                        case Key.F when e.KeyModifiers.HasFlag(KeyModifiers.Shift):
-                            repo.Histories.IsSearchingCommits = !repo.Histories.IsSearchingCommits;
-                            e.Handled = true;
-                            return;
-                        case Key.B when e.KeyModifiers.HasFlag(KeyModifiers.Shift):
-                            if (repo.CanCreatePopup() && repo.GetSelectedCommitInHistory() is { } bc)
-                                repo.ShowPopup(new ViewModels.CreateBranch(repo, bc));
-                            e.Handled = true;
-                            return;
-                        case Key.T when e.KeyModifiers.HasFlag(KeyModifiers.Shift):
-                            if (repo.CanCreatePopup() && repo.GetSelectedCommitInHistory() is { } tc)
-                                repo.ShowPopup(new ViewModels.CreateTag(repo, tc));
-                            e.Handled = true;
-                            return;
-                        case Key.E:
-                            Native.OS.OpenInFileManager(repo.FullPath);
-                            e.Handled = true;
-                            return;
-                    }
-                }
-            }
-            else if (e.Key == Key.Escape)
-            {
-                vm.ActivePage.CancelPopup();
-                vm.ActivePage.Notifications.Clear();
+                vm.CloseTab(null);
                 e.Handled = true;
                 return;
             }
-            else if (e.Key == Key.F5)
+
+            if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.Clone, e))
             {
-                if (vm.ActivePage.Data is ViewModels.Repository repo)
+                if (page?.Data is not ViewModels.Welcome)
+                    vm.AddNewTab();
+
+                ViewModels.Welcome.Instance.Clone();
+                e.Handled = true;
+                return;
+            }
+
+            if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.OpenLocalRepository, e))
+            {
+                if (page?.Data is not ViewModels.Welcome)
+                    vm.AddNewTab();
+
+                ViewModels.Welcome.Instance.OpenLocalRepository();
+                e.Handled = true;
+                return;
+            }
+
+            if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.NewTab, e))
+            {
+                vm.AddNewTab();
+                e.Handled = true;
+                return;
+            }
+
+            if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.GotoNextTab, e))
+            {
+                vm.GotoNextTab();
+                e.Handled = true;
+                return;
+            }
+
+            if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.GotoPrevTab, e))
+            {
+                vm.GotoPrevTab();
+                e.Handled = true;
+                return;
+            }
+
+            if (repo != null)
+            {
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.ViewHistories, e))
+                {
+                    repo.SelectedViewIndex = 0;
+                    e.Handled = true;
+                    return;
+                }
+
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.ViewChanges, e))
+                {
+                    repo.SelectedViewIndex = 1;
+                    e.Handled = true;
+                    return;
+                }
+
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.ViewStashes, e))
+                {
+                    repo.SelectedViewIndex = 2;
+                    e.Handled = true;
+                    return;
+                }
+
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.OpenCommandPalette, e))
+                {
+                    vm.CommandPalette = new ViewModels.RepositoryCommandPalette(repo);
+                    e.Handled = true;
+                    return;
+                }
+
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.ToggleSearchCommits, e))
+                {
+                    repo.Histories.IsSearchingCommits = !repo.Histories.IsSearchingCommits;
+                    e.Handled = true;
+                    return;
+                }
+
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.CreateBranchFromSelectedCommit, e))
+                {
+                    if (repo.CanCreatePopup() && repo.GetSelectedCommitInHistory() is { } bc)
+                        repo.ShowPopup(new ViewModels.CreateBranch(repo, bc));
+                    e.Handled = true;
+                    return;
+                }
+
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.CreateTagFromSelectedCommit, e))
+                {
+                    if (repo.CanCreatePopup() && repo.GetSelectedCommitInHistory() is { } tc)
+                        repo.ShowPopup(new ViewModels.CreateTag(repo, tc));
+                    e.Handled = true;
+                    return;
+                }
+
+                if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.OpenInFileManager, e))
+                {
+                    Native.OS.OpenInFileManager(repo.FullPath);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.Refresh, e))
+            {
+                if (repo != null)
                 {
                     repo.RefreshAll();
                     e.Handled = true;
                     return;
                 }
-                else if (vm.ActivePage.Data is ViewModels.Welcome welcome)
+                else if (page?.Data is ViewModels.Welcome welcome)
                 {
                     e.Handled = true;
                     await welcome.UpdateStatusAsync(true, null);
                     return;
                 }
+            }
+
+            if (e.Key == Key.Escape)
+            {
+                vm.ActivePage.CancelPopup();
+                vm.ActivePage.Notifications.Clear();
+                e.Handled = true;
+                return;
             }
 
             base.OnKeyDown(e);

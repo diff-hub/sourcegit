@@ -110,25 +110,22 @@ namespace SourceGit.Views
                 return;
             }
 
-            if (e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control))
+            if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.ZoomIn, e))
             {
-                if (e.Key == Key.OemPlus)
-                {
-                    var zoom = Math.Min(ViewModels.Preferences.Instance.Zoom + 0.05, 2.5);
-                    ViewModels.Preferences.Instance.Zoom = zoom;
-                    e.Handled = true;
-                }
-                else if (e.Key == Key.OemMinus)
-                {
-                    var zoom = Math.Max(ViewModels.Preferences.Instance.Zoom - 0.05, 1);
-                    ViewModels.Preferences.Instance.Zoom = zoom;
-                    e.Handled = true;
-                }
-                else if (e.Key == Key.W)
-                {
-                    Close();
-                    e.Handled = true;
-                }
+                var zoom = Math.Min(ViewModels.Preferences.Instance.Zoom + 0.05, 2.5);
+                ViewModels.Preferences.Instance.Zoom = zoom;
+                e.Handled = true;
+            }
+            else if (Models.HotkeyCommands.Matches(Models.HotkeyCommands.ZoomOut, e))
+            {
+                var zoom = Math.Max(ViewModels.Preferences.Instance.Zoom - 0.05, 1);
+                ViewModels.Preferences.Instance.Zoom = zoom;
+                e.Handled = true;
+            }
+            else if (e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control) && e.Key == Key.W)
+            {
+                Close();
+                e.Handled = true;
             }
         }
 

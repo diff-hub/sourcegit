@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 
@@ -129,6 +130,10 @@ namespace SourceGit.Views
             set => SetAndRaise(SelectedCustomActionProperty, ref _selectedCustomAction, value);
         }
 
+        public List<ViewModels.HotkeySetting> GlobalHotkeys { get; } = ViewModels.HotkeySetting.Create(Models.HotkeyScope.Global);
+
+        public List<ViewModels.HotkeySetting> RepositoryHotkeys { get; } = ViewModels.HotkeySetting.Create(Models.HotkeyScope.Repository);
+
         public Preferences()
         {
             var pref = ViewModels.Preferences.Instance;
@@ -169,6 +174,16 @@ namespace SourceGit.Views
 
             UpdateGitVersion();
             InitializeComponent();
+
+            // Tunnel, so the recorded keys never reach other handlers (close on Esc, focus navigation, etc.)
+            AddHandler(KeyDownEvent, OnRecordHotkey, RoutingStrategies.Tunnel);
+            Models.HotkeyCommands.Changed += RefreshHotkeys;
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            Models.HotkeyCommands.Changed -= RefreshHotkeys;
+            base.OnClosed(e);
         }
 
         protected override async void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -584,11 +599,76 @@ namespace SourceGit.Views
             ShowGitVersionWarning = !string.IsNullOrEmpty(GitVersion) && Native.OS.GitVersion < Models.GitVersions.MINIMAL;
         }
 
+        private void OnStartRecordHotkey(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button { DataContext: ViewModels.HotkeySetting setting } button)
+                return;
+
+            if (_recordingHotkey != null)
+                _recordingHotkey.IsRecording = false;
+
+            _recordingHotkey = setting;
+            setting.IsRecording = true;
+            button.Focus();
+            e.Handled = true;
+        }
+
+        private void OnRecordHotkey(object sender, KeyEventArgs e)
+        {
+            if (_recordingHotkey == null)
+                return;
+
+            e.Handled = true;
+
+            if (Models.Hotkey.IsModifierKey(e.Key))
+                return;
+
+            var setting = _recordingHotkey;
+            if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None })
+            {
+                // Cancel
+            }
+            else if (e is { Key: Key.Back or Key.Delete, KeyModifiers: KeyModifiers.None })
+            {
+                Models.HotkeyCommands.Set(setting.Command.Id, null);
+            }
+            else
+            {
+                Models.HotkeyCommands.Set(setting.Command.Id, new Models.Hotkey(e.Key, e.KeyModifiers));
+            }
+
+            _recordingHotkey = null;
+            setting.IsRecording = false;
+        }
+
+        private void OnResetHotkey(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { DataContext: ViewModels.HotkeySetting setting })
+                setting.ResetToDefault();
+
+            e.Handled = true;
+        }
+
+        private void OnResetAllHotkeys(object sender, RoutedEventArgs e)
+        {
+            Models.HotkeyCommands.ResetAll();
+            e.Handled = true;
+        }
+
+        private void RefreshHotkeys()
+        {
+            foreach (var setting in GlobalHotkeys)
+                setting.Refresh();
+            foreach (var setting in RepositoryHotkeys)
+                setting.Refresh();
+        }
+
         private string _gitVersion = string.Empty;
         private bool _showGitVersionWarning = false;
         private Models.GPGFormat _gpgFormat = Models.GPGFormat.Supported[0];
         private string _gpgExecutableFile = string.Empty;
         private AI.Service _selectedOpenAIService = null;
         private Models.CustomAction _selectedCustomAction = null;
+        private ViewModels.HotkeySetting _recordingHotkey = null;
     }
 }
