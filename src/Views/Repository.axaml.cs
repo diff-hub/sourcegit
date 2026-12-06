@@ -391,6 +391,7 @@ namespace SourceGit.Views
                 var firstParentOnly = new MenuItem();
                 firstParentOnly.Header = App.Text("Repository.ShowFirstParentOnly");
                 firstParentOnly.Tag = "--first-parent";
+                firstParentOnly.IsEnabled = !repo.FocusOnCurrentBranch;
                 if (repo.HistoryShowFlags.HasFlag(Models.HistoryShowFlags.FirstParentOnly))
                     firstParentOnly.Icon = this.CreateMenuIcon("Icons.Check");
                 firstParentOnly.Click += (_, ev) =>

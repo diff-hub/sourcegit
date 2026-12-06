@@ -426,8 +426,8 @@ namespace SourceGit.Models
             else
                 builder.Append("--date-order ");
 
-            if (HistoryShowFlags.HasFlag(HistoryShowFlags.FirstParentOnly))
-                builder.Append("--first-parent ");
+            // Merged branches are part of the current branch's history; show only its main line.
+            builder.Append("--first-parent ");
 
             if (HistoryShowFlags.HasFlag(HistoryShowFlags.SimplifyByDecoration))
                 builder.Append("--simplify-by-decoration ");
