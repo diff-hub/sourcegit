@@ -826,6 +826,11 @@ namespace SourceGit.ViewModels
             return _watcher?.Lock();
         }
 
+        public void SetActive(bool active)
+        {
+            _watcher?.SetActive(active);
+        }
+
         public void RefreshAfterCreateBranch(Models.Branch created, bool checkout)
         {
             _watcher?.MarkBranchUpdated();

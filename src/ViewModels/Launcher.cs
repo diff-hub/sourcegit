@@ -497,6 +497,8 @@ namespace SourceGit.ViewModels
 
             if (_activePage == page)
                 PostActivePageChanged();
+            else
+                repo.SetActive(false);
         }
 
         private void SyncWorkspaceRepositories()
@@ -597,8 +599,29 @@ namespace SourceGit.ViewModels
             page.Data = null;
         }
 
+        public void SetWindowMinimized(bool minimized)
+        {
+            if (_isWindowMinimized == minimized)
+                return;
+
+            _isWindowMinimized = minimized;
+            UpdateRepositoriesActiveState();
+        }
+
+        // Only the visible repository refreshes at full rate; the others defer until they are activated.
+        private void UpdateRepositoriesActiveState()
+        {
+            foreach (var page in Pages)
+            {
+                if (page.Data is Repository repo)
+                    repo.SetActive(!_isWindowMinimized && page == _activePage);
+            }
+        }
+
         private void PostActivePageChanged()
         {
+            UpdateRepositoriesActiveState();
+
             if (_ignoreIndexChange)
                 return;
 
@@ -621,6 +644,7 @@ namespace SourceGit.ViewModels
         private Workspace _activeWorkspace;
         private LauncherPage _activePage;
         private bool _ignoreIndexChange;
+        private bool _isWindowMinimized;
         private string _title = string.Empty;
         private ICommandPalette _commandPalette;
     }
