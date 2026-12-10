@@ -48,7 +48,7 @@ namespace SourceGit.Commands
                         b.IsUpstreamGone = false;
 
                         if (mismatched.Contains(b.FullName))
-                            await new QueryTrackStatus(WorkingDirectory).GetResultAsync(b, upstream).ConfigureAwait(false);
+                            await new QueryTrackStatus(WorkingDirectory) { CancellationToken = CancellationToken }.GetResultAsync(b, upstream).ConfigureAwait(false);
                     }
                     else
                     {

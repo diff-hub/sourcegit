@@ -37,7 +37,9 @@ namespace SourceGit.Commands
                 proc.StartInfo = CreateGitStartInfo(true);
                 proc.Start();
 
-                while (await proc.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                using var killOnCancel = KillOnCancel(proc);
+
+                while (await proc.StandardOutput.ReadLineAsync(CancellationToken).ConfigureAwait(false) is { } line)
                 {
                     var match = REG_FORMAT().Match(line);
                     if (!match.Success)
@@ -168,7 +170,7 @@ namespace SourceGit.Commands
             }
             catch
             {
-                // Ignore exceptions.
+                // Ignore exceptions (including cancellation; the caller drops superseded results).
             }
 
             return outs;
