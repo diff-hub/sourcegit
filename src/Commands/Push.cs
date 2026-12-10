@@ -23,7 +23,7 @@ namespace SourceGit.Commands
             if (force)
                 builder.Append("--force-with-lease ");
 
-            builder.Append(remote).Append(' ').Append(local).Append(':').Append(remoteBranch);
+            builder.Append(remote).Append(' ').Append(local).Append(":refs/heads/").Append(remoteBranch);
             Args = builder.ToString();
         }
 

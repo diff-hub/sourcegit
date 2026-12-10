@@ -198,7 +198,7 @@ namespace SourceGit.ViewModels
 
             var succ = await new Commands.Push(
                 _repo.FullPath,
-                _selectedLocalBranch.Name,
+                $"refs/heads/{_selectedLocalBranch.Name}",
                 _selectedRemote.Name,
                 remoteBranchName,
                 PushAllTags,
