@@ -23,7 +23,7 @@ namespace SourceGit.Models
         public ulong CommitterTime { get; set; } = 0;
         public string Subject { get; set; } = string.Empty;
         public List<string> Parents { get; set; } = new();
-        public List<Decorator> Decorators { get; set; } = new();
+        public IReadOnlyList<Decorator> Decorators { get; private set; } = [];
 
         public bool IsMerged { get; set; } = false;
         public int Color { get; set; } = 0;
@@ -36,17 +36,17 @@ namespace SourceGit.Models
         }
 
         public bool IsCommitterVisible => !Author.Equals(Committer) || AuthorTime != CommitterTime;
-        public bool IsCurrentHead => Decorators.Find(x => x.Type is DecoratorType.CurrentBranchHead or DecoratorType.CurrentCommitHead) != null;
+        public bool IsCurrentHead => FindDecorator(x => x.Type is DecoratorType.CurrentBranchHead or DecoratorType.CurrentCommitHead) != null;
         public bool HasDecorators => Decorators.Count > 0;
         public string FirstParentToCompare => Parents.Count > 0 ? $"{SHA}^" : EmptyTreeHash.Guess(SHA);
 
         public string GetFriendlyName()
         {
-            var branchDecorator = Decorators.Find(x => x.Type is DecoratorType.LocalBranchHead or DecoratorType.RemoteBranchHead);
+            var branchDecorator = FindDecorator(x => x.Type is DecoratorType.LocalBranchHead or DecoratorType.RemoteBranchHead);
             if (branchDecorator != null)
                 return branchDecorator.Name;
 
-            var tagDecorator = Decorators.Find(x => x.Type is DecoratorType.Tag);
+            var tagDecorator = FindDecorator(x => x.Type is DecoratorType.Tag);
             if (tagDecorator != null)
                 return tagDecorator.Name;
 
@@ -66,6 +66,7 @@ namespace SourceGit.Models
             if (data.Length < 3)
                 return;
 
+            var decorators = new List<Decorator>(Decorators);
             var subs = data.Split(',', StringSplitOptions.RemoveEmptyEntries);
             foreach (var sub in subs)
             {
@@ -75,7 +76,7 @@ namespace SourceGit.Models
 
                 if (d.StartsWith("tag: refs/tags/", StringComparison.Ordinal))
                 {
-                    Decorators.Add(new Decorator()
+                    decorators.Add(new Decorator()
                     {
                         Type = DecoratorType.Tag,
                         Name = d.Substring(15),
@@ -84,7 +85,7 @@ namespace SourceGit.Models
                 else if (d.StartsWith("HEAD -> refs/heads/", StringComparison.Ordinal))
                 {
                     IsMerged = true;
-                    Decorators.Add(new Decorator()
+                    decorators.Add(new Decorator()
                     {
                         Type = DecoratorType.CurrentBranchHead,
                         Name = d.Substring(19),
@@ -93,7 +94,7 @@ namespace SourceGit.Models
                 else if (d.Equals("HEAD"))
                 {
                     IsMerged = true;
-                    Decorators.Add(new Decorator()
+                    decorators.Add(new Decorator()
                     {
                         Type = DecoratorType.CurrentCommitHead,
                         Name = d,
@@ -101,7 +102,7 @@ namespace SourceGit.Models
                 }
                 else if (d.StartsWith("refs/heads/", StringComparison.Ordinal))
                 {
-                    Decorators.Add(new Decorator()
+                    decorators.Add(new Decorator()
                     {
                         Type = DecoratorType.LocalBranchHead,
                         Name = d.Substring(11),
@@ -109,7 +110,7 @@ namespace SourceGit.Models
                 }
                 else if (d.StartsWith("refs/remotes/", StringComparison.Ordinal))
                 {
-                    Decorators.Add(new Decorator()
+                    decorators.Add(new Decorator()
                     {
                         Type = DecoratorType.RemoteBranchHead,
                         Name = d.Substring(13),
@@ -117,13 +118,29 @@ namespace SourceGit.Models
                 }
             }
 
-            Decorators.Sort((l, r) =>
+            if (decorators.Count == 0)
+                return;
+
+            decorators.Sort((l, r) =>
             {
                 var delta = (int)l.Type - (int)r.Type;
                 if (delta != 0)
                     return delta;
                 return NumericSort.Compare(l.Name, r.Name);
             });
+
+            Decorators = decorators;
+        }
+
+        private Decorator FindDecorator(Predicate<Decorator> match)
+        {
+            for (int i = 0; i < Decorators.Count; i++)
+            {
+                if (match(Decorators[i]))
+                    return Decorators[i];
+            }
+
+            return null;
         }
 
         private bool _isHighlightedInGraph = false;

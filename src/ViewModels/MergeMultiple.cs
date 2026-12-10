@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace SourceGit.ViewModels
@@ -70,7 +71,7 @@ namespace SourceGit.ViewModels
                 }
                 else if (t is Models.Commit commit)
                 {
-                    var d = commit.Decorators.Find(x => x.Type is
+                    var d = commit.Decorators.FirstOrDefault(x => x.Type is
                         Models.DecoratorType.LocalBranchHead or
                         Models.DecoratorType.RemoteBranchHead or
                         Models.DecoratorType.Tag);
