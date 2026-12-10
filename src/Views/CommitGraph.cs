@@ -1,4 +1,7 @@
-﻿using Avalonia;
+﻿using System;
+using System.Collections.Generic;
+
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 
@@ -66,8 +69,11 @@ namespace SourceGit.Views
         {
             var grayedPen = new Pen(new SolidColorBrush(Colors.Gray, 0.4), Models.CommitGraph.GetPen(0).Thickness);
 
-            foreach (var link in graph.Links)
+            // Links are appended in commit order, so their end Y never decreases.
+            var links = graph.Links;
+            for (int idx = FindFirstVisible(links, 0, static l => l.End.Y, rowHeight, top); idx < links.Count; idx++)
             {
+                var link = links[idx];
                 var startY = link.Start.Y * rowHeight;
                 var endY = link.End.Y * rowHeight;
 
@@ -89,14 +95,19 @@ namespace SourceGit.Views
 
             foreach (var line in graph.Paths)
             {
-                var last = new Point(line.Points[0].X, line.Points[0].Y * rowHeight);
-                var size = line.Points.Count;
-                var endY = line.Points[size - 1].Y * rowHeight;
+                var points = line.Points;
+                var size = points.Count;
+                var endY = points[size - 1].Y * rowHeight;
 
                 if (endY < top)
                     continue;
-                if (last.Y > bottom)
+                if (points[0].Y * rowHeight > bottom)
                     break;
+
+                // Points after the first one never go up, so skip those above the viewport and
+                // keep the point before the first visible one to draw the segment entering it.
+                var first = FindFirstVisible(points, 1, static p => p.Y, rowHeight, top);
+                var last = new Point(points[first - 1].X, points[first - 1].Y * rowHeight);
 
                 var geo = new StreamGeometry();
                 var pen = line.IsHighlighted ? Models.CommitGraph.GetPen(line.Color) : grayedPen;
@@ -105,9 +116,9 @@ namespace SourceGit.Views
                 {
                     var started = false;
                     var ended = false;
-                    for (int i = 1; i < size; i++)
+                    for (int i = first; i < size; i++)
                     {
-                        var cur = new Point(line.Points[i].X, line.Points[i].Y * rowHeight);
+                        var cur = new Point(points[i].X, points[i].Y * rowHeight);
                         if (cur.Y < top)
                         {
                             last = cur;
@@ -163,8 +174,11 @@ namespace SourceGit.Views
             var dotFillPen = new Pen(dotFill, 2);
             var grayedPen = new Pen(Brushes.Gray, Models.CommitGraph.GetPen(0).Thickness);
 
-            foreach (var dot in graph.Dots)
+            // Dots are appended in commit order, so their Y never decreases.
+            var dots = graph.Dots;
+            for (int idx = FindFirstVisible(dots, 0, static d => d.Center.Y, rowHeight, top); idx < dots.Count; idx++)
             {
+                var dot = dots[idx];
                 var center = new Point(dot.Center.X, dot.Center.Y * rowHeight);
 
                 if (center.Y < top)
@@ -189,6 +203,25 @@ namespace SourceGit.Views
                         break;
                 }
             }
+        }
+
+        /// <summary>
+        ///     Returns the first index in [start, Count) whose scaled Y is not above <paramref name="top"/>,
+        ///     or Count if there is none. Items from <paramref name="start"/> on must be ordered by Y.
+        /// </summary>
+        private static int FindFirstVisible<T>(List<T> items, int start, Func<T, double> getY, double rowHeight, double top)
+        {
+            int lo = start, hi = items.Count;
+            while (lo < hi)
+            {
+                var mid = lo + (hi - lo) / 2;
+                if (getY(items[mid]) * rowHeight < top)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+
+            return lo;
         }
     }
 }
