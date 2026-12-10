@@ -98,15 +98,18 @@ namespace SourceGit.ViewModels
                             return;
                         }
 
-                        CommitMessage = new Commands.QueryCommitFullMessage(_repo.FullPath, currentBranch.Head).GetResult();
+                        _ = LoadAmendCommitMessageAsync(currentBranch.Head);
+                        _ = RefreshAmendStagedAsync();
                     }
                     else
                     {
                         CommitMessage = string.Empty;
                         ResetAuthor = false;
+                        _amendStagedVersion++;
                     }
 
-                    Staged = GetStagedChanges(_cached);
+                    // While amending, the staged list is filled in when `RefreshAmendStagedAsync` completes.
+                    Staged = value ? [] : GetStagedChanges(_cached);
                     VisibleStaged = GetVisibleChanges(_staged);
                     SelectedStaged = [];
                 }
@@ -764,7 +767,11 @@ namespace SourceGit.ViewModels
         private List<Models.Change> GetStagedChanges(List<Models.Change> cached)
         {
             if (_useAmend)
-                return new Commands.QueryStagedChangesWithAmend(_repo.FullPath).GetResult();
+            {
+                // Keep the current list until the background query returns the up-to-date one.
+                _ = RefreshAmendStagedAsync();
+                return _staged;
+            }
 
             var rs = new List<Models.Change>();
             foreach (var c in cached)
@@ -773,6 +780,49 @@ namespace SourceGit.ViewModels
                     rs.Add(c);
             }
             return rs;
+        }
+
+        private async Task LoadAmendCommitMessageAsync(string head)
+        {
+            var oldMessage = _commitMessage;
+            var message = await Task.Run(() => new Commands.QueryCommitFullMessage(_repo.FullPath, head).GetResultAsync());
+
+            // Skip stale results: amend was turned off or the user edited the message meanwhile.
+            if (_useAmend && _commitMessage == oldMessage)
+                CommitMessage = message;
+        }
+
+        private async Task RefreshAmendStagedAsync()
+        {
+            var version = ++_amendStagedVersion;
+            var staged = await Task.Run(() => new Commands.QueryStagedChangesWithAmend(_repo.FullPath).GetResultAsync());
+            if (!_useAmend || version != _amendStagedVersion)
+                return;
+
+            var visibleStaged = GetVisibleChanges(staged);
+            var selectedStaged = new List<Models.Change>();
+            var hadSelection = _selectedStaged is { Count: > 0 };
+            if (hadSelection)
+            {
+                var set = new HashSet<string>();
+                foreach (var c in _selectedStaged)
+                    set.Add(c.Path);
+
+                foreach (var c in visibleStaged)
+                {
+                    if (set.Contains(c.Path))
+                        selectedStaged.Add(c);
+                }
+            }
+
+            _isLoadingData = true;
+            Staged = staged;
+            VisibleStaged = visibleStaged;
+            SelectedStaged = selectedStaged;
+            _isLoadingData = false;
+
+            if (hadSelection)
+                UpdateDetail();
         }
 
         private void UpdateDetail()
@@ -892,6 +942,7 @@ namespace SourceGit.ViewModels
         private bool _isUnstaging = false;
         private bool _isCommitting = false;
         private bool _useAmend = false;
+        private int _amendStagedVersion = 0;
         private bool _resetAuthor = false;
         private bool _hasRemotes = false;
         private List<Models.Change> _cached = [];

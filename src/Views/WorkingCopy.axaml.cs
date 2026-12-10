@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -547,33 +548,38 @@ namespace SourceGit.Views
                         lfs.Header = App.Text("GitLFS");
                         lfs.Icon = this.CreateMenuIcon("Icons.LFS");
 
-                        var isLFSFiltered = new Commands.IsLFSFiltered(repo.FullPath, change.Path).GetResult();
-                        if (!isLFSFiltered)
+                        // Track items stay hidden until `IsLFSFiltered` (a git call) confirms the file is not tracked yet.
+                        var lfsTrackItems = new List<MenuItem>();
+                        var filename = Path.GetFileName(change.Path);
+                        var lfsTrackThisFile = new MenuItem();
+                        lfsTrackThisFile.Header = App.Text("GitLFS.Track", filename);
+                        lfsTrackThisFile.Click += async (_, e) =>
                         {
-                            var filename = Path.GetFileName(change.Path);
-                            var lfsTrackThisFile = new MenuItem();
-                            lfsTrackThisFile.Header = App.Text("GitLFS.Track", filename);
-                            lfsTrackThisFile.Click += async (_, e) =>
+                            await repo.TrackLFSFileAsync(filename, true);
+                            e.Handled = true;
+                        };
+                        lfsTrackItems.Add(lfsTrackThisFile);
+
+                        if (!string.IsNullOrEmpty(extension))
+                        {
+                            var lfsTrackByExtension = new MenuItem();
+                            lfsTrackByExtension.Header = App.Text("GitLFS.TrackByExtension", extension);
+                            lfsTrackByExtension.Click += async (_, e) =>
                             {
-                                await repo.TrackLFSFileAsync(filename, true);
+                                await repo.TrackLFSFileAsync($"*{extension}", false);
                                 e.Handled = true;
                             };
-                            lfs.Items.Add(lfsTrackThisFile);
-
-                            if (!string.IsNullOrEmpty(extension))
-                            {
-                                var lfsTrackByExtension = new MenuItem();
-                                lfsTrackByExtension.Header = App.Text("GitLFS.TrackByExtension", extension);
-                                lfsTrackByExtension.Click += async (_, e) =>
-                                {
-                                    await repo.TrackLFSFileAsync($"*{extension}", false);
-                                    e.Handled = true;
-                                };
-                                lfs.Items.Add(lfsTrackByExtension);
-                            }
-
-                            lfs.Items.Add(new MenuItem() { Header = "-" });
+                            lfsTrackItems.Add(lfsTrackByExtension);
                         }
+
+                        lfsTrackItems.Add(new MenuItem() { Header = "-" });
+                        foreach (var item in lfsTrackItems)
+                        {
+                            item.IsVisible = false;
+                            lfs.Items.Add(item);
+                        }
+
+                        _ = ShowLFSTrackItemsIfNotFilteredAsync(repo.FullPath, change.Path, lfsTrackItems);
 
                         var lfsLock = new MenuItem();
                         lfsLock.Header = App.Text("GitLFS.Locks.Lock");
@@ -1382,6 +1388,16 @@ namespace SourceGit.Views
             var assistant = new ViewModels.AIAssistant(repo, serivce, changes);
             var view = new AIAssistant() { DataContext = assistant };
             view.Show(owner);
+        }
+
+        private static async Task ShowLFSTrackItemsIfNotFilteredAsync(string repo, string path, List<MenuItem> items)
+        {
+            var isLFSFiltered = await Task.Run(() => new Commands.IsLFSFiltered(repo, path).GetResultAsync());
+            if (isLFSFiltered)
+                return;
+
+            foreach (var item in items)
+                item.IsVisible = true;
         }
     }
 }
