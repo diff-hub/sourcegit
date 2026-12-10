@@ -1199,8 +1199,12 @@ namespace SourceGit.ViewModels
 
             Task.Run(async () =>
             {
-                var branches = await new Commands.QueryBranches(FullPath).GetResultAsync().ConfigureAwait(false);
-                var remotes = await new Commands.QueryRemotes(FullPath).GetResultAsync().ConfigureAwait(false);
+                var branchesTask = new Commands.QueryBranches(FullPath).GetResultAsync();
+                var remotesTask = new Commands.QueryRemotes(FullPath).GetResultAsync();
+                await Task.WhenAll(branchesTask, remotesTask).ConfigureAwait(false);
+
+                var branches = branchesTask.Result;
+                var remotes = remotesTask.Result;
                 var builder = BuildBranchTree(branches, remotes);
 
                 Dispatcher.UIThread.Invoke(() =>
