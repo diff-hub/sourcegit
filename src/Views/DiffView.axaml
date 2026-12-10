@@ -383,6 +383,36 @@
             <v:TextDiffView SelectedChunk="{Binding SelectedChunk, Mode=OneWay}"/>
           </DataTemplate>
 
+          <!-- Large Diff -->
+          <DataTemplate DataType="m:LargeDiff">
+            <StackPanel Orientation="Vertical" VerticalAlignment="Center">
+              <TextBlock Text="{DynamicResource Text.Diff.Large}"
+                         Margin="0,0,0,32"
+                         FontSize="18" FontWeight="Bold"
+                         Foreground="{DynamicResource Brush.FG2}"
+                         HorizontalAlignment="Center"/>
+              <Path Width="64" Height="64" Data="{StaticResource Icons.File}" Fill="{DynamicResource Brush.FG2}"/>
+              <Grid Margin="0,16,0,0" HorizontalAlignment="Center" RowDefinitions="32,32" ColumnDefinitions="Auto,Auto">
+                <Border Grid.Row="0" Grid.Column="0" Height="16" Background="{DynamicResource Brush.Badge}" CornerRadius="8" VerticalAlignment="Center">
+                  <TextBlock Text="{DynamicResource Text.Diff.Large.Lines}" Margin="8,0" FontSize="10" Foreground="{DynamicResource Brush.BadgeFG}"/>
+                </Border>
+
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Lines, StringFormat={}{0:N0}}" Foreground="{DynamicResource Brush.FG2}" HorizontalAlignment="Right" FontSize="16" Margin="8,0"/>
+
+                <Border Grid.Row="1" Grid.Column="0" Height="16" Background="{DynamicResource Brush.Badge}" CornerRadius="8" VerticalAlignment="Center">
+                  <TextBlock Text="{DynamicResource Text.Diff.Large.Size}" Margin="8,0" FontSize="10" Foreground="{DynamicResource Brush.BadgeFG}"/>
+                </Border>
+
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Size, Converter={x:Static c:LongConverters.ToFileSize}}" Foreground="{DynamicResource Brush.FG2}" HorizontalAlignment="Right" FontSize="16" Margin="8,0"/>
+              </Grid>
+              <Button Classes="flat"
+                      Margin="0,16,0,0"
+                      HorizontalAlignment="Center"
+                      Content="{DynamicResource Text.Diff.Large.ShowAnyway}"
+                      Click="OnShowLargeDiff"/>
+            </StackPanel>
+          </DataTemplate>
+
           <!-- Empty or only EOL changes -->
           <DataTemplate DataType="m:NoOrEOLChange">
             <StackPanel Orientation="Vertical" VerticalAlignment="Center">

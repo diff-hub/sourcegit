@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Unicode;
 using System.Threading.Tasks;
 
 namespace SourceGit.Commands
@@ -19,10 +20,13 @@ namespace SourceGit.Commands
         private const string PREFIX_LFS_NEW = "+version https://git-lfs.github.com/spec/";
         private const string PREFIX_LFS_DEL = "-version https://git-lfs.github.com/spec/";
         private const string PREFIX_LFS_MODIFY = " version https://git-lfs.github.com/spec/";
+        private const long MAX_LINES = 50_000;
+        private const long MAX_BYTES = 5 * 1024 * 1024;
 
-        public Diff(string repo, Models.DiffOption opt, int unified, bool ignoreWhitespace)
+        public Diff(string repo, Models.DiffOption opt, int unified, bool ignoreWhitespace, bool ignoreSizeLimit = false)
         {
             _result.TextDiff = new Models.TextDiff();
+            _ignoreSizeLimit = ignoreSizeLimit;
 
             WorkingDirectory = repo;
             Context = repo;
@@ -47,25 +51,88 @@ namespace SourceGit.Commands
                 proc.StartInfo = CreateGitStartInfo(true);
                 proc.Start();
 
-                using var ms = new MemoryStream();
-                await proc.StandardOutput.BaseStream.CopyToAsync(ms, CancellationToken).ConfigureAwait(false);
-
-                var bytes = ms.ToArray();
+                // Parse the output line by line straight from the pipe. Once parsing stops (binary file or
+                // diff too large), keep draining the pipe so git can exit, only counting lines and bytes.
+                var stream = proc.StandardOutput.BaseStream;
+                var buffer = new byte[64 * 1024];
                 var start = 0;
-                while (start < bytes.Length)
+                var end = 0;
+                var parsing = true;
+                long totalLines = 0;
+                long totalBytes = 0;
+
+                while (true)
                 {
-                    var end = Array.IndexOf(bytes, (byte)'\n', start);
-                    if (end < 0)
+                    if (end == buffer.Length)
                     {
-                        ParseLine(bytes[start..]);
-                        break;
+                        if (start > 0)
+                        {
+                            buffer.AsSpan(start, end - start).CopyTo(buffer);
+                            end -= start;
+                            start = 0;
+                        }
+                        else
+                        {
+                            Array.Resize(ref buffer, buffer.Length * 2);
+                        }
                     }
 
-                    ParseLine(bytes[start..end]);
-                    if (_result.IsBinary)
+                    var read = await stream.ReadAsync(buffer.AsMemory(end), CancellationToken).ConfigureAwait(false);
+                    if (read == 0)
                         break;
 
-                    start = end + 1;
+                    totalLines += buffer.AsSpan(end, read).Count((byte)'\n');
+                    totalBytes += read;
+
+                    if (parsing && !_ignoreSizeLimit && (totalLines > MAX_LINES || totalBytes > MAX_BYTES))
+                    {
+                        parsing = false;
+                        _result.LargeDiff = new Models.LargeDiff();
+                        _result.TextDiff = null;
+                        _deleted.Clear();
+                        _added.Clear();
+                        _last = null;
+                    }
+
+                    if (!parsing)
+                    {
+                        start = end = 0;
+                        continue;
+                    }
+
+                    var scan = end;
+                    end += read;
+                    while (scan < end)
+                    {
+                        var idx = buffer.AsSpan(scan, end - scan).IndexOf((byte)'\n');
+                        if (idx < 0)
+                            break;
+
+                        var lineEnd = scan + idx;
+                        ParseLine(buffer.AsSpan(start, lineEnd - start));
+                        start = scan = lineEnd + 1;
+
+                        if (_result.IsBinary)
+                        {
+                            parsing = false;
+                            break;
+                        }
+                    }
+
+                    if (!parsing || start == end)
+                        start = end = 0;
+                }
+
+                if (parsing && start < end)
+                {
+                    ParseLine(buffer.AsSpan(start, end - start));
+                    totalLines++;
+                }
+
+                if (_result.LargeDiff != null)
+                {
+                    _result.LargeDiff.Lines = totalLines;
+                    _result.LargeDiff.Size = totalBytes;
                 }
 
                 await proc.WaitForExitAsync(CancellationToken).ConfigureAwait(false);
@@ -75,7 +142,7 @@ namespace SourceGit.Commands
                 // Ignore exceptions.
             }
 
-            if (_result.IsBinary || _result.IsLFS || _result.TextDiff.Lines.Count == 0)
+            if (_result.LargeDiff != null || _result.IsBinary || _result.IsLFS || _result.TextDiff.Lines.Count == 0)
             {
                 _result.TextDiff = null;
             }
@@ -88,7 +155,7 @@ namespace SourceGit.Commands
             return _result;
         }
 
-        private void ParseLine(byte[] lineBytes)
+        private void ParseLine(ReadOnlySpan<byte> lineBytes)
         {
             var line = Encoding.UTF8.GetString(lineBytes);
             if (ParseFileModeChange(line))
@@ -96,6 +163,9 @@ namespace SourceGit.Commands
 
             if (ParseLFSChange(line))
                 return;
+
+            // Raw bytes are only needed (for patch generation) when they can't be recovered from the decoded text.
+            var isUtf8 = Utf8.IsValid(lineBytes);
 
             if (_result.TextDiff.Lines.Count == 0)
             {
@@ -122,7 +192,7 @@ namespace SourceGit.Commands
 
                     _oldLine = int.Parse(match.Groups[1].Value);
                     _newLine = int.Parse(match.Groups[2].Value);
-                    _last = new Models.TextDiffLine(Models.TextDiffLineType.Indicator, line, lineBytes, 0, 0);
+                    _last = new Models.TextDiffLine(Models.TextDiffLineType.Indicator, line, isUtf8 ? null : lineBytes.ToArray(), 0, 0);
                     _result.TextDiff.Lines.Add(_last);
                 }
             }
@@ -131,7 +201,7 @@ namespace SourceGit.Commands
                 if (line.Length == 0)
                 {
                     ProcessInlineHighlights();
-                    _last = new Models.TextDiffLine(Models.TextDiffLineType.Normal, "", [], _oldLine, _newLine);
+                    _last = new Models.TextDiffLine(Models.TextDiffLineType.Normal, "", null, _oldLine, _newLine);
                     _result.TextDiff.Lines.Add(_last);
                     _oldLine++;
                     _newLine++;
@@ -139,17 +209,18 @@ namespace SourceGit.Commands
                 }
 
                 var ch = line[0];
+                var rawContent = isUtf8 ? null : lineBytes[1..].ToArray();
                 if (ch == '-')
                 {
                     _result.TextDiff.DeletedLines++;
-                    _last = new Models.TextDiffLine(Models.TextDiffLineType.Deleted, line.Substring(1), lineBytes[1..], _oldLine, 0);
+                    _last = new Models.TextDiffLine(Models.TextDiffLineType.Deleted, line.Substring(1), rawContent, _oldLine, 0);
                     _deleted.Add(_last);
                     _oldLine++;
                 }
                 else if (ch == '+')
                 {
                     _result.TextDiff.AddedLines++;
-                    _last = new Models.TextDiffLine(Models.TextDiffLineType.Added, line.Substring(1), lineBytes[1..], 0, _newLine);
+                    _last = new Models.TextDiffLine(Models.TextDiffLineType.Added, line.Substring(1), rawContent, 0, _newLine);
                     _added.Add(_last);
                     _newLine++;
                 }
@@ -161,12 +232,12 @@ namespace SourceGit.Commands
                     {
                         _oldLine = int.Parse(match.Groups[1].Value);
                         _newLine = int.Parse(match.Groups[2].Value);
-                        _last = new Models.TextDiffLine(Models.TextDiffLineType.Indicator, line, lineBytes, 0, 0);
+                        _last = new Models.TextDiffLine(Models.TextDiffLineType.Indicator, line, isUtf8 ? null : lineBytes.ToArray(), 0, 0);
                         _result.TextDiff.Lines.Add(_last);
                     }
                     else
                     {
-                        _last = new Models.TextDiffLine(Models.TextDiffLineType.Normal, line.Substring(1), lineBytes[1..], _oldLine, _newLine);
+                        _last = new Models.TextDiffLine(Models.TextDiffLineType.Normal, line.Substring(1), rawContent, _oldLine, _newLine);
                         _result.TextDiff.Lines.Add(_last);
                         _oldLine++;
                         _newLine++;
@@ -283,6 +354,7 @@ namespace SourceGit.Commands
             }
         }
 
+        private readonly bool _ignoreSizeLimit = false;
         private readonly Models.DiffResult _result = new Models.DiffResult();
         private readonly List<Models.TextDiffLine> _deleted = new List<Models.TextDiffLine>();
         private readonly List<Models.TextDiffLine> _added = new List<Models.TextDiffLine>();
