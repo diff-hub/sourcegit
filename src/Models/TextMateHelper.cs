@@ -114,8 +114,22 @@ namespace SourceGit.Models
             return loaded;
         }
 
+        private static RegistryOptions GetSharedBackend(ThemeName theme)
+        {
+            // RegistryOptions is not mutated after construction, so one instance per theme can be shared by
+            // all editors. Per-editor state (LastScope) stays in this wrapper.
+            if (!s_cachedBackends.TryGetValue(theme, out var backend))
+            {
+                backend = new RegistryOptions(theme);
+                s_cachedBackends.Add(theme, backend);
+            }
+
+            return backend;
+        }
+
         private static readonly Dictionary<ThemeName, IRawTheme> s_cachedTheme = new();
-        private readonly RegistryOptions _backend = new(defaultTheme);
+        private static readonly Dictionary<ThemeName, RegistryOptions> s_cachedBackends = new();
+        private readonly RegistryOptions _backend = GetSharedBackend(defaultTheme);
     }
 
     public static class TextMateHelper
