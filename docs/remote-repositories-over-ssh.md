@@ -1,4 +1,4 @@
-# Remote repositories: UX plan
+# Remote repositories over SSH: design, status and plan
 
 Follow-up to the remote-repos pilot (branch `feat/remote-repos-pilot`). This work happens on `feat/remote-repos-ux` in its own worktree, starting from a snapshot of the pilot's uncommitted changes. The pilot itself is not modified.
 
