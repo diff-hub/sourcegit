@@ -128,8 +128,9 @@ namespace SourceGit.Commands
             }
 
             var rs = new Result() { IsSuccess = true };
+            var stdErrTask = proc.StandardError.ReadToEndAsync();
             rs.StdOut = proc.StandardOutput.ReadToEnd();
-            rs.StdErr = proc.StandardError.ReadToEnd();
+            rs.StdErr = stdErrTask.GetAwaiter().GetResult();
             proc.WaitForExit();
 
             rs.IsSuccess = proc.ExitCode == 0;
@@ -153,8 +154,10 @@ namespace SourceGit.Commands
             }
 
             var rs = new Result() { IsSuccess = true };
-            rs.StdOut = await proc.StandardOutput.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
-            rs.StdErr = await proc.StandardError.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
+            var stdOutTask = proc.StandardOutput.ReadToEndAsync(CancellationToken);
+            var stdErrTask = proc.StandardError.ReadToEndAsync(CancellationToken);
+            rs.StdOut = await stdOutTask.ConfigureAwait(false);
+            rs.StdErr = await stdErrTask.ConfigureAwait(false);
             await proc.WaitForExitAsync(CancellationToken).ConfigureAwait(false);
 
             rs.IsSuccess = proc.ExitCode == 0;
