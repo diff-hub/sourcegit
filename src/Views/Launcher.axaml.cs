@@ -118,6 +118,9 @@ namespace SourceGit.Views
                     CaptionHeight = new GridLength(state == WindowState.Maximized ? 30 : 38);
 
                 ViewModels.Preferences.Instance.Layout.LauncherWindowState = state;
+
+                if (DataContext is ViewModels.Launcher launcher)
+                    launcher.SetWindowMinimized(state == WindowState.Minimized);
             }
             else if (change.Property == IsActiveProperty)
             {
