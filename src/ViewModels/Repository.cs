@@ -1273,7 +1273,14 @@ namespace SourceGit.ViewModels
 
             Task.Run(async () =>
             {
-                await Dispatcher.UIThread.InvokeAsync(() => _histories.IsLoading = true);
+                var graphHighlighting = Models.CommitGraphHighlighting.All;
+                var graphExtraHeads = new HashSet<string>();
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    _histories.IsLoading = true;
+                    graphHighlighting = _uiStates.GraphHighlighting;
+                    graphExtraHeads = _histories.CollectGraphExtraHeads(graphHighlighting);
+                });
 
                 var builder = new StringBuilder();
                 builder
@@ -1297,6 +1304,13 @@ namespace SourceGit.ViewModels
                     .GetResultAsync()
                     .ConfigureAwait(false);
 
+                if (token.IsCancellationRequested)
+                    return;
+
+                // Build the graph here, before the list is published: Generate also updates the commits.
+                var firstParentOnly = _uiStates.HistoryShowFlags.HasFlag(Models.HistoryShowFlags.FirstParentOnly);
+                var graph = Models.CommitGraph.Generate(commits, true, firstParentOnly, graphHighlighting, graphExtraHeads);
+
                 Dispatcher.UIThread.Invoke(() =>
                 {
                     if (token.IsCancellationRequested)
@@ -1305,7 +1319,7 @@ namespace SourceGit.ViewModels
                     if (_histories != null)
                     {
                         _histories.IsLoading = false;
-                        _histories.Commits = commits;
+                        _histories.SetCommits(commits, graph, graphHighlighting);
                         BisectState = _histories.UpdateBisectInfo();
 
                         if (!string.IsNullOrEmpty(_navigateToCommitDelayed))
