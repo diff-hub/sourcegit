@@ -1205,11 +1205,14 @@ namespace SourceGit.ViewModels
 
             Task.Run(async () =>
             {
-                var branches = await new Commands.QueryBranches(FullPath) { CancellationToken = token }.GetResultAsync().ConfigureAwait(false);
-                var remotes = await new Commands.QueryRemotes(FullPath) { CancellationToken = token }.GetResultAsync().ConfigureAwait(false);
+                var branchesTask = new Commands.QueryBranches(FullPath) { CancellationToken = token }.GetResultAsync();
+                var remotesTask = new Commands.QueryRemotes(FullPath) { CancellationToken = token }.GetResultAsync();
+                await Task.WhenAll(branchesTask, remotesTask).ConfigureAwait(false);
                 if (token.IsCancellationRequested)
                     return;
 
+                var branches = branchesTask.Result;
+                var remotes = remotesTask.Result;
                 var builder = BuildBranchTree(branches, remotes);
 
                 Dispatcher.UIThread.Invoke(() =>
