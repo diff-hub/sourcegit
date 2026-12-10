@@ -42,6 +42,12 @@ namespace SourceGit.ViewModels
             if (!string.IsNullOrEmpty(Preferences.Instance.GitDefaultCloneDir))
                 ScanDirs.Add(new Models.ScanDir(Preferences.Instance.GitDefaultCloneDir, "Global"));
 
+            foreach (var host in Preferences.Instance.RemoteHosts)
+            {
+                if (host.Enabled && !string.IsNullOrWhiteSpace(host.DefaultDir))
+                    ScanDirs.Add(new Models.ScanDir(Models.RemoteRepo.Prefix + host.Name + host.DefaultDir.TrimEnd('/'), host.Name));
+            }
+
             if (ScanDirs.Count > 0)
                 _selected = ScanDirs[0];
             else
@@ -73,6 +79,10 @@ namespace SourceGit.ViewModels
 
                 selectedDir = _selected.Path;
             }
+
+            selectedDir = Models.RemoteRepo.Normalize(selectedDir);
+            if (Models.RemoteRepo.IsRemote(selectedDir))
+                return await ScanRemoteAsync(selectedDir);
 
             if (!Directory.Exists(selectedDir))
                 return true;
@@ -113,6 +123,59 @@ namespace SourceGit.ViewModels
             Preferences.Instance.AutoRemoveInvalidNode();
             Preferences.Instance.Save();
             Welcome.Instance.Refresh();
+            return true;
+        }
+
+        // Remote: one `find` on the host. Repositories are grouped under a group named after the host, mirroring the
+        // folder structure below the scanned root.
+        private async Task<bool> ScanRemoteAsync(string root)
+        {
+            Models.RemoteRepo.TryParse(root, out var hostName, out var remoteRoot);
+            var host = Models.RemoteHost.Get(hostName);
+
+            ProgressDescription = $"Connecting to {hostName} ...";
+            if (!await host.ConnectAsync(host.IsOffline))
+            {
+                Models.Notification.Send(null, $"Cannot scan: {hostName} is offline. {host.LastError}", true);
+                return false;
+            }
+
+            ProgressDescription = $"Scan repositories under '{Models.RemoteRepo.ToDisplay(root)}' ...";
+            var minDelay = Task.Delay(500);
+            string error = null;
+            var found = await Task.Run(() => Models.RemoteRepo.FindRepositories(host, remoteRoot, out error));
+            await minDelay;
+
+            if (!string.IsNullOrEmpty(error))
+            {
+                Models.Notification.Send(null, error, true);
+                return false;
+            }
+
+            var normalizedRoot = remoteRoot.TrimEnd('/');
+            var added = 0;
+            foreach (var remotePath in found)
+            {
+                var virtualPath = Models.RemoteRepo.Prefix + hostName + remotePath;
+                if (IsManaged(virtualPath))
+                    continue;
+
+                var parentDir = remotePath.Substring(0, remotePath.LastIndexOf('/'));
+                var relative = parentDir.Length > normalizedRoot.Length ? parentDir.Substring(normalizedRoot.Length).Trim('/') : string.Empty;
+                var groupPath = string.IsNullOrEmpty(relative) ? hostName : $"{hostName}/{relative}";
+                var group = FindOrCreateGroupRecursive(Preferences.Instance.RepositoryNodes, groupPath);
+                Preferences.Instance.FindOrAddNodeByRepositoryPath(virtualPath, group, false, false);
+                added++;
+            }
+
+            host.Enabled = true;
+            if (string.IsNullOrWhiteSpace(host.DefaultDir))
+                host.DefaultDir = normalizedRoot;
+
+            Preferences.Instance.Save();
+            Welcome.Instance.Refresh();
+            Models.Notification.Send(null, $"Found {found.Count} repositories on {hostName} ({added} new).", false);
+            _ = Welcome.Instance.UpdateStatusAsync(false, null);
             return true;
         }
 

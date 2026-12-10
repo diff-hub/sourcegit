@@ -14,6 +14,12 @@ namespace SourceGit.Commands
 
         public void Open()
         {
+            if (Models.RemoteRepo.IsRemote(WorkingDirectory))
+            {
+                Models.RemoteRepo.NotifyUnsupported(WorkingDirectory, "External diff tool");
+                return;
+            }
+
             var tool = Native.OS.GetDiffMergeTool(true);
             if (tool == null)
             {

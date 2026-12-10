@@ -26,6 +26,7 @@ namespace SourceGit.ViewModels
                 _instance.PrepareShellOrTerminal();
                 _instance.PrepareExternalDiffMergeTool();
                 _instance.PrepareWorkspaces();
+                Models.RemoteHost.RegisterLoaded(_instance.RemoteHosts);
 
                 return _instance;
             }
@@ -506,6 +507,12 @@ namespace SourceGit.ViewModels
         } = [];
 
         public AvaloniaList<AI.Service> OpenAIServices
+        {
+            get;
+            set;
+        } = [];
+
+        public AvaloniaList<Models.RemoteHost> RemoteHosts
         {
             get;
             set;

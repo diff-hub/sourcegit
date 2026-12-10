@@ -233,7 +233,7 @@ namespace SourceGit.Models
 
         public static RepositoryUIStates Load(string gitDir)
         {
-            var fileInfo = new FileInfo(Path.Combine(gitDir, "sourcegit.uistates"));
+            var fileInfo = new FileInfo(Path.Combine(RepoFS.LocalStateDir(gitDir), "sourcegit.uistates"));
             var fullpath = fileInfo.FullName;
 
             RepositoryUIStates states;
@@ -481,11 +481,12 @@ namespace SourceGit.Models
 
             builder.Append("--branches ");
 
-            var isInProgress = File.Exists(Path.Combine(gitDir, "CHERRY_PICK_HEAD")) ||
-                Directory.Exists(Path.Combine(gitDir, "rebase-merge")) ||
-                Directory.Exists(Path.Combine(gitDir, "rebase-apply")) ||
-                File.Exists(Path.Combine(gitDir, "REVERT_HEAD")) ||
-                File.Exists(Path.Combine(gitDir, "MERGE_HEAD"));
+            var isInProgress = RepoFS.WhichExist(
+                Path.Combine(gitDir, "CHERRY_PICK_HEAD"),
+                Path.Combine(gitDir, "rebase-merge"),
+                Path.Combine(gitDir, "rebase-apply"),
+                Path.Combine(gitDir, "REVERT_HEAD"),
+                Path.Combine(gitDir, "MERGE_HEAD")).Count > 0;
             if (isInProgress)
                 builder.Append("HEAD ");
 

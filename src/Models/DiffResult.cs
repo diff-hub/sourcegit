@@ -608,7 +608,8 @@ namespace SourceGit.Models
         public RevisionSubmodule Old { get; set; } = null;
         public RevisionSubmodule New { get; set; } = null;
 
-        public bool CanOpenDetails => File.Exists(Path.Combine(FullPath, ".git")) &&
+        // Remote: skip the on-disk check (this getter runs on the UI thread); opening fails gracefully if needed.
+        public bool CanOpenDetails => (RemoteRepo.IsRemote(FullPath) || File.Exists(Path.Combine(FullPath, ".git"))) &&
             Old != null && Old.Commit.Author != User.Invalid &&
             New != null && New.Commit.Author != User.Invalid;
     }

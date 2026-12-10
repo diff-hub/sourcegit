@@ -65,6 +65,7 @@ namespace SourceGit.Commands
 
             try
             {
+                Models.RemoteRepo.Adapt(starter);
                 using var proc = Process.Start(starter)!;
                 await proc.StandardInput.WriteAsync(_patchBuilder.ToString());
                 proc.StandardInput.Close();

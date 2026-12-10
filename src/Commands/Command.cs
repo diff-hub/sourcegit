@@ -95,6 +95,9 @@ namespace SourceGit.Commands
 
             Log?.AppendLine(string.Empty);
 
+            if (proc.ExitCode == 255)
+                Models.RemoteRepo.HostOf(WorkingDirectory)?.ReportPossibleFailure();
+
             if (!CancellationToken.IsCancellationRequested && proc.ExitCode != 0)
             {
                 if (RaiseError)
@@ -130,6 +133,8 @@ namespace SourceGit.Commands
             proc.WaitForExit();
 
             rs.IsSuccess = proc.ExitCode == 0;
+            if (proc.ExitCode == 255)
+                Models.RemoteRepo.HostOf(WorkingDirectory)?.ReportPossibleFailure();
             return rs;
         }
 
@@ -153,6 +158,8 @@ namespace SourceGit.Commands
             await proc.WaitForExitAsync(CancellationToken).ConfigureAwait(false);
 
             rs.IsSuccess = proc.ExitCode == 0;
+            if (proc.ExitCode == 255)
+                Models.RemoteRepo.HostOf(WorkingDirectory)?.ReportPossibleFailure();
             return rs;
         }
 
@@ -190,6 +197,15 @@ namespace SourceGit.Commands
                 start.Environment.Add("LC_ALL", "C");
             }
 
+            // Remote repository (pilot): run git on the remote host, using its own credentials and no editors.
+            if (Models.RemoteRepo.IsRemote(WorkingDirectory))
+            {
+                start.Arguments = $"--no-pager -c core.quotepath=off -c core.editor=true {Args}";
+                start.WorkingDirectory = WorkingDirectory;
+                Models.RemoteRepo.Adapt(start);
+                return start;
+            }
+
             var builder = new StringBuilder(2048);
             builder
                 .Append("--no-pager -c core.quotepath=off -c credential.helper=")
@@ -221,6 +237,11 @@ namespace SourceGit.Commands
 
         protected void RaiseException(string error)
         {
+            // While a remote host is offline, the repository shows one banner instead of an error per command.
+            var host = Models.RemoteRepo.HostOf(WorkingDirectory);
+            if (host != null && !host.IsOnline)
+                return;
+
             Models.Notification.Send(Context, error, true);
         }
 

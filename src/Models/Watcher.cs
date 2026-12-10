@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,6 +30,13 @@ namespace SourceGit.Models
             _repo = repo;
             _root = new DirectoryInfo(fullpath).FullName;
             _watchers = new List<FileSystemWatcher>();
+
+            if (RemoteRepo.IsRemote(fullpath))
+            {
+                _timer = new Timer(Tick, null, 100, 100);
+                StartRemote(fullpath, gitDir);
+                return;
+            }
 
             var testGitDir = new DirectoryInfo(Path.Combine(fullpath, ".git")).FullName;
             var desiredDir = new DirectoryInfo(gitDir).FullName;
@@ -134,12 +142,123 @@ namespace SourceGit.Models
             _watchers.Clear();
             _timer.Dispose();
             _timer = null;
+
+            _disposed = true;
+            try
+            {
+                if (_remoteProc is { HasExited: false })
+                    _remoteProc.Kill();
+            }
+            catch
+            {
+                // Ignore
+            }
+        }
+
+        /// <summary>For remote repositories: true while changes are detected by polling instead of the agent.</summary>
+        public bool IsRemotePolling => _remotePolling;
+
+        // Remote repositories: run `sourcegit --remote-watch` on the host and translate its output. The loop waits while
+        // the host is offline, restarts the agent with backoff when the session drops, and polls when no agent is installed.
+        private void StartRemote(string fullpath, string gitDir)
+        {
+            RemoteRepo.TryParse(fullpath, out var hostName, out var root);
+            _host = RemoteHost.Get(hostName);
+            var remoteGitDir = RemoteRepo.ToRemotePath(gitDir);
+            var script = $"exec {RemoteHost.AgentCommand} --remote-watch {RemoteRepo.Quote(root)} {RemoteRepo.Quote(remoteGitDir)}";
+
+            Task.Run(async () =>
+            {
+                var backoff = TimeSpan.FromSeconds(2);
+                while (!_disposed)
+                {
+                    if (!_host.IsOnline || !_host.IsAgentReady)
+                    {
+                        _remotePolling = _host.IsOnline;
+                        await Task.Delay(2000).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    _remotePolling = false;
+                    var gotReady = false;
+                    try
+                    {
+                        _remoteProc = Process.Start(RemoteRepo.CreateSshStartInfo(_host, script))!;
+                        _ = _remoteProc.StandardError.ReadToEndAsync();
+                        while (await _remoteProc.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                        {
+                            if (!gotReady && line.StartsWith('E'))
+                            {
+                                gotReady = true;
+                                backoff = TimeSpan.FromSeconds(2);
+                            }
+
+                            OnRemoteEvent(line);
+                        }
+
+                        await _remoteProc.WaitForExitAsync().ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Retry below.
+                    }
+
+                    if (_disposed)
+                        break;
+
+                    // Session ended: either the connection dropped (host heartbeat will notice) or the agent failed.
+                    _host.ReportPossibleFailure();
+                    _remotePolling = _host.IsOnline;
+                    await Task.Delay(backoff).ConfigureAwait(false);
+                    backoff = TimeSpan.FromSeconds(Math.Min(30, backoff.TotalSeconds * 2));
+                }
+            });
+        }
+
+        private void OnRemoteEvent(string line)
+        {
+            if (line.Length < 2)
+                return;
+
+            var name = line.Substring(2);
+            switch (line[0])
+            {
+                case 'G':
+                    HandleGitDirFileChanged(name);
+                    break;
+                case 'W':
+                    if (name.Equals(".git", StringComparison.Ordinal) ||
+                        name.StartsWith(".git/", StringComparison.Ordinal) ||
+                        name.EndsWith("/.git", StringComparison.Ordinal) ||
+                        name.StartsWith(".vs/", StringComparison.Ordinal))
+                        return;
+
+                    if (name.Equals(".gitmodules", StringComparison.Ordinal))
+                        Interlocked.Exchange(ref _updateSubmodules, DateTime.Now.AddSeconds(1).ToFileTime());
+                    Interlocked.Exchange(ref _updateWC, DateTime.Now.AddSeconds(1).ToFileTime());
+                    break;
+                case 'E':
+                    var desired = DateTime.Now.AddSeconds(.5).ToFileTime();
+                    Interlocked.Exchange(ref _updateBranch, desired);
+                    Interlocked.Exchange(ref _updateTags, desired);
+                    Interlocked.Exchange(ref _updateStashes, desired);
+                    break;
+            }
         }
 
         private void Tick(object sender)
         {
             if (Interlocked.Read(ref _lockCount) > 0)
                 return;
+
+            if (_remotePolling && _host is { IsOnline: true })
+            {
+                _pollTicks++;
+                if (_pollTicks % 100 == 0)
+                    Interlocked.Exchange(ref _updateBranch, 1);
+                else if (_pollTicks % 30 == 0)
+                    Interlocked.Exchange(ref _updateWC, 1);
+            }
 
             var now = DateTime.Now.ToFileTime();
             var refreshCommits = false;
@@ -348,6 +467,12 @@ namespace SourceGit.Models
 
             return IsInSubmodule(Path.GetDirectoryName(folder));
         }
+
+        private Process _remoteProc;
+        private RemoteHost _host;
+        private volatile bool _remotePolling;
+        private volatile bool _disposed;
+        private long _pollTicks;
 
         private readonly IRepository _repo;
         private readonly string _root;

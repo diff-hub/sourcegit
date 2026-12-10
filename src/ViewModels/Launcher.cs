@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 
 using Avalonia.Collections;
 using Avalonia.Threading;
@@ -75,7 +76,15 @@ namespace SourceGit.ViewModels
 
         public bool TryOpenRepositoryFromPath(string repo)
         {
-            if (!string.IsNullOrEmpty(repo) && Directory.Exists(repo))
+            if (Models.RemoteRepo.IsRemote(repo))
+            {
+                var remoteNode = Preferences.Instance.FindOrAddNodeByRepositoryPath(Models.RemoteRepo.Normalize(repo), null, false);
+                Welcome.Instance.Refresh();
+                OpenRepositoryInTab(remoteNode, null);
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(repo) && Models.RepoFS.DirectoryExists(repo))
             {
                 var test = new Commands.QueryRepositoryRootPath(repo).GetResult();
                 if (test.IsSuccess && !string.IsNullOrEmpty(test.StdOut))
@@ -159,12 +168,7 @@ namespace SourceGit.ViewModels
             var toIdx = Pages.IndexOf(to);
             Pages.Move(fromIdx, toIdx);
 
-            _activeWorkspace.Repositories.Clear();
-            foreach (var p in Pages)
-            {
-                if (p.Data is Repository r)
-                    _activeWorkspace.Repositories.Add(r.FullPath);
-            }
+            SyncWorkspaceRepositories();
 
             _ignoreIndexChange = false;
             ActivePage = from;
@@ -195,6 +199,22 @@ namespace SourceGit.ViewModels
             if (Pages.Count == 1)
             {
                 var last = Pages[0];
+                if (last.Data is RemotePlaceholder lastPlaceholder)
+                {
+                    _activeWorkspace.Repositories.Clear();
+                    _activeWorkspace.ActiveIdx = 0;
+                    lastPlaceholder.Dispose();
+
+                    Welcome.Instance.ClearSearchFilter();
+                    last.Node = new RepositoryNode() { Id = Guid.NewGuid().ToString() };
+                    last.Data = Welcome.Instance;
+                    last.Popup?.Cleanup();
+                    last.Popup = null;
+
+                    PostActivePageChanged();
+                    return;
+                }
+
                 if (last.Data is Repository repo)
                 {
                     _activeWorkspace.Repositories.Clear();
@@ -318,6 +338,12 @@ namespace SourceGit.ViewModels
                 }
             }
 
+            if (Models.RemoteRepo.IsRemote(node.Id))
+            {
+                OpenRemoteRepositoryInTab(node, page);
+                return;
+            }
+
             if (!Directory.Exists(node.Id))
             {
                 ActivePage.Notifications.Add(new Models.Notification
@@ -368,17 +394,121 @@ namespace SourceGit.ViewModels
                 page.Data = repo;
             }
 
-            _activeWorkspace.Repositories.Clear();
-            foreach (var p in Pages)
-            {
-                if (p.Data is Repository r)
-                    _activeWorkspace.Repositories.Add(r.FullPath);
-            }
+            SyncWorkspaceRepositories();
 
             if (_activePage == page)
                 PostActivePageChanged();
             else
                 ActivePage = page;
+        }
+
+        private void OpenRemoteRepositoryInTab(RepositoryNode node, LauncherPage page)
+        {
+            var placeholder = new RemotePlaceholder(node, LoadRemoteRepositoryAsync);
+            if (page == null)
+            {
+                if (_activePage == null || _activePage.Node.IsRepository)
+                {
+                    page = new LauncherPage(node, null) { Data = placeholder };
+                    Pages.Add(page);
+                }
+                else
+                {
+                    page = _activePage;
+                    page.Node = node;
+                    page.Data = placeholder;
+                }
+            }
+            else
+            {
+                page.Node = node;
+                page.Data = placeholder;
+            }
+
+            SyncWorkspaceRepositories();
+
+            if (_activePage == page)
+                PostActivePageChanged();
+            else
+                ActivePage = page;
+
+            _ = LoadRemoteRepositoryAsync(placeholder);
+        }
+
+        // Connects to the host and swaps the placeholder for the real repository. Safe to call repeatedly (Retry,
+        // host came back online); does nothing if the tab was closed or already loaded meanwhile.
+        private async Task LoadRemoteRepositoryAsync(RemotePlaceholder placeholder)
+        {
+            if (placeholder.IsOpening)
+                return;
+
+            placeholder.IsOpening = true;
+            placeholder.OpenError = null;
+
+            var node = placeholder.Node;
+            var online = await placeholder.Host.ConnectAsync(placeholder.Host.IsOffline);
+            if (!online)
+            {
+                placeholder.IsOpening = false;
+                return;
+            }
+
+            string gitDir = null;
+            Repository repo = null;
+            string error = null;
+            await Task.Run(() =>
+            {
+                try
+                {
+                    gitDir = new Commands.QueryGitDir(node.Id).GetResult();
+                    if (string.IsNullOrEmpty(gitDir))
+                    {
+                        error = placeholder.Host.IsOnline
+                            ? "The folder does not exist on the host or is not a git repository."
+                            : null;
+                        return;
+                    }
+
+                    repo = new Repository(false, node.Id, gitDir);
+                }
+                catch (Exception e)
+                {
+                    error = e.Message;
+                }
+            });
+
+            placeholder.IsOpening = false;
+            if (repo == null)
+            {
+                placeholder.OpenError = error;
+                return;
+            }
+
+            var page = Pages.FirstOrDefault(p => p.Data == placeholder);
+            if (page == null)
+                return;
+
+            if (node.IsUnmanaged)
+                node.LoadMinimalInfo(gitDir);
+
+            repo.Open();
+            page.Data = repo;
+            placeholder.Dispose();
+
+            if (_activePage == page)
+                PostActivePageChanged();
+        }
+
+        private void SyncWorkspaceRepositories()
+        {
+            _activeWorkspace.Repositories.Clear();
+            foreach (var p in Pages)
+            {
+                if (p.Data is Repository r)
+                    _activeWorkspace.Repositories.Add(r.FullPath);
+                else if (p.Data is RemotePlaceholder ph)
+                    _activeWorkspace.Repositories.Add(ph.Node.Id);
+            }
         }
 
         private void DispatchNotification(Models.Notification notification)
@@ -410,6 +540,9 @@ namespace SourceGit.ViewModels
 
         private string GetRepositoryGitDir(string repo)
         {
+            if (Models.RemoteRepo.IsRemote(repo))
+                return new Commands.QueryGitDir(repo).GetResult();
+
             var fullpath = Path.Combine(repo, ".git");
             if (Directory.Exists(fullpath))
             {
@@ -441,6 +574,13 @@ namespace SourceGit.ViewModels
 
         private void CloseRepositoryInTab(LauncherPage page, bool removeFromWorkspace = true)
         {
+            if (page.Data is RemotePlaceholder placeholder)
+            {
+                if (removeFromWorkspace)
+                    _activeWorkspace.Repositories.Remove(placeholder.Node.Id);
+                placeholder.Dispose();
+            }
+
             if (page.Data is Repository repo)
             {
                 if (removeFromWorkspace)
@@ -464,6 +604,8 @@ namespace SourceGit.ViewModels
 
             if (_activePage is { Data: Repository repo })
                 _activeWorkspace.ActiveIdx = _activeWorkspace.Repositories.IndexOf(repo.FullPath);
+            else if (_activePage is { Data: RemotePlaceholder ph })
+                _activeWorkspace.ActiveIdx = _activeWorkspace.Repositories.IndexOf(ph.Node.Id);
 
             var builder = new StringBuilder(512);
             builder.Append(string.IsNullOrEmpty(_activePage.Node.Name) ? "Repositories" : _activePage.Node.Name);

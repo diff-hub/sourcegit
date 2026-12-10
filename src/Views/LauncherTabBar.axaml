@@ -55,10 +55,20 @@
                 <ToolTip.Tip>
                   <Grid>
                     <TextBlock Text="{DynamicResource Text.Welcome}" IsVisible="{Binding !Node.IsRepository}"/>
-                    <StackPanel Orientation="Horizontal" IsVisible="{Binding Node.IsRepository}">
-                      <TextBlock Text="{Binding Node.Id}"/>
-                      <TextBlock Text="{Binding DirtyState, Converter={x:Static c:DirtyStateConverters.ToDesc}}"
-                                 Foreground="{DynamicResource Brush.FG2}"/>
+                    <StackPanel Orientation="Vertical" IsVisible="{Binding Node.IsRepository}">
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding Node.DisplayPath}"/>
+                        <TextBlock Text="{Binding DirtyState, Converter={x:Static c:DirtyStateConverters.ToDesc}}"
+                                   Foreground="{DynamicResource Brush.FG2}"/>
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" Margin="0,4,0,0" IsVisible="{Binding Node.IsRemote}">
+                        <Path Width="12" Height="12" Margin="0,0,6,0"
+                              Data="{StaticResource Icons.Remote}"
+                              Fill="{Binding Node.RemoteHost.State, Converter={x:Static c:RemoteHostConverters.ToBrush}, FallbackValue={x:Null}}"/>
+                        <TextBlock Text="{Binding Node.RemoteHost.Name, FallbackValue={x:Null}}" FontWeight="Bold"/>
+                        <TextBlock Text=" • " Foreground="{DynamicResource Brush.FG2}"/>
+                        <TextBlock Text="{Binding Node.RemoteHost.StatusText, FallbackValue={x:Null}}" Foreground="{DynamicResource Brush.FG2}"/>
+                      </StackPanel>
                     </StackPanel>
                   </Grid>
                 </ToolTip.Tip>
@@ -79,21 +89,30 @@
 
                   <Grid Grid.Column="1"
                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                        ColumnDefinitions="Auto,*"
+                        ColumnDefinitions="Auto,Auto,*"
                         IsHitTestVisible="False"
                         IsVisible="{Binding Node.IsRepository}">
-                    <Ellipse Grid.Column="0"
+                    <Path Grid.Column="0"
+                          Width="13" Height="13"
+                          Margin="0,1,6,0"
+                          VerticalAlignment="Center"
+                          Data="{StaticResource Icons.Remote}"
+                          IsVisible="{Binding Node.IsRemote}"
+                          Fill="{Binding Node.RemoteHost.State, Converter={x:Static c:RemoteHostConverters.ToBrush}, FallbackValue={x:Null}}"/>
+
+                    <Ellipse Grid.Column="1"
                              Width="8" Height="8"
                              Margin="0,0,6,0"
                              VerticalAlignment="Center"
                              IsVisible="{Binding DirtyState, Converter={x:Static ObjectConverters.NotEqual}, ConverterParameter={x:Static m:DirtyState.None}}"
                              Fill="{Binding DirtyState, Converter={x:Static c:DirtyStateConverters.ToBrush}}"/>
 
-                    <TextBlock Grid.Column="1"
+                    <TextBlock Grid.Column="2"
                                VerticalAlignment="Center"
                                FontSize="{Binding Source={x:Static vm:Preferences.Instance}, Path=DefaultFontSize, Converter={x:Static c:DoubleConverters.Decrease}}"
                                TextAlignment="Center"
                                Text="{Binding Node.Name}"
+                               Opacity="{Binding Node.RemoteHost.State, Converter={x:Static c:RemoteHostConverters.ToOpacity}, FallbackValue=1}"
                                IsHitTestVisible="False"/>
                   </Grid>
 

@@ -95,8 +95,14 @@ namespace SourceGit.ViewModels
 
             var workingCopyPath = Path.Combine(_repo.FullPath, _filePath);
             var workingCopyContent = string.Empty;
-            if (File.Exists(workingCopyPath))
-                workingCopyContent = File.ReadAllText(workingCopyPath);
+            try
+            {
+                workingCopyContent = Models.RepoFS.ReadAllText(workingCopyPath);
+            }
+            catch (IOException)
+            {
+                // Missing file (e.g. deleted by one side): start from an empty buffer.
+            }
 
             if (workingCopyContent.IndexOf('\0', StringComparison.Ordinal) >= 0)
             {
@@ -194,7 +200,8 @@ namespace SourceGit.ViewModels
             {
                 // Write merged content to file
                 var fullPath = Path.Combine(_repo.FullPath, _filePath);
-                await File.WriteAllTextAsync(fullPath, builder.ToString());
+                var merged = builder.ToString();
+                await Task.Run(() => Models.RepoFS.WriteAllText(fullPath, merged));
 
                 // Stage the file
                 var pathSpecFile = Path.GetTempFileName();

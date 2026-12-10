@@ -109,7 +109,7 @@ namespace SourceGit.ViewModels
             }
 
             var root = path;
-            if (!Directory.Exists(root))
+            if (!Models.RemoteRepo.IsRemote(root) && !Directory.Exists(root))
             {
                 if (File.Exists(root))
                     root = Path.GetDirectoryName(root);
@@ -161,6 +161,27 @@ namespace SourceGit.ViewModels
             var activePage = App.GetLauncher().ActivePage;
             if (activePage != null && activePage.CanCreatePopup())
                 activePage.Popup = new OpenLocalRepository(activePage.Node.Id, null);
+        }
+
+        public void OpenRemoteRepository()
+        {
+            if (!Models.RemoteRepo.IsSupported)
+                return;
+
+            if (!Preferences.Instance.IsGitConfigured())
+            {
+                Models.Notification.Send(null, App.Text("NotConfigured"), true);
+                return;
+            }
+
+            var activePage = App.GetLauncher().ActivePage;
+            if (activePage != null && activePage.CanCreatePopup())
+                activePage.Popup = new OpenRemoteRepository(activePage.Node.Id);
+        }
+
+        public void OpenRemoteHostsSettings()
+        {
+            App.ShowRemoteHostsSettings();
         }
 
         public void OpenTerminal()

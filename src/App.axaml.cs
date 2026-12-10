@@ -22,6 +22,13 @@ namespace SourceGit
         [STAThread]
         public static void Main(string[] args)
         {
+            // Headless watch agent for remote repositories (runs on the remote host, no display needed).
+            if (args.Length > 0 && args[0].Equals("--remote-watch", StringComparison.Ordinal))
+            {
+                Environment.Exit(Models.RemoteWatchAgent.Run(args[1..]));
+                return;
+            }
+
             Native.OS.SetupDataDir();
 
             AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -462,6 +469,8 @@ namespace SourceGit
                     if (arg.StartsWith('"') && arg.EndsWith('"'))
                         arg = arg.Substring(1, arg.Length - 2).Trim();
 
+                    arg = Models.RemoteRepo.Normalize(arg);
+
                     if (arg.Length > 0 && !Path.IsPathFullyQualified(arg))
                         arg = Path.GetFullPath(arg);
                 }
@@ -475,8 +484,12 @@ namespace SourceGit
             Models.AvatarManager.Instance.Start();
 
             string startupRepo = null;
-            if (desktop.Args is { Length: 1 } && Directory.Exists(desktop.Args[0]))
-                startupRepo = desktop.Args[0];
+            if (desktop.Args is { Length: 1 })
+            {
+                var arg = Models.RemoteRepo.Normalize(desktop.Args[0]);
+                if (Models.RemoteRepo.IsRemote(arg) || Directory.Exists(arg))
+                    startupRepo = arg;
+            }
 
             var pref = ViewModels.Preferences.Instance;
             pref.SetCanModify();

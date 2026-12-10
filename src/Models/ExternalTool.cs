@@ -32,6 +32,7 @@ namespace SourceGit.Models
         {
             Name = name;
             ExecFile = execFile;
+            _icon = icon;
 
             _optionsGenerator = optionsGenerator;
 
@@ -54,6 +55,16 @@ namespace SourceGit.Models
 
         public void Launch(string args)
         {
+            if (args != null && args.Contains(RemoteRepo.Prefix, StringComparison.Ordinal))
+            {
+                args = MakeRemoteArgs(args);
+                if (args == null)
+                {
+                    RemoteRepo.NotifyUnsupported(null, $"Open in {Name}");
+                    return;
+                }
+            }
+
             if (File.Exists(ExecFile))
             {
                 Process.Start(new ProcessStartInfo()
@@ -65,6 +76,22 @@ namespace SourceGit.Models
             }
         }
 
+        // Editors with built-in SSH remoting open the folder on the host directly.
+        private string MakeRemoteArgs(string args)
+        {
+            var parts = RemoteRepo.SplitArguments(args);
+            if (parts.Count != 1 || !RemoteRepo.TryParse(parts[0], out var host, out var remotePath))
+                return null;
+
+            return _icon switch
+            {
+                "vscode" or "vscode_insiders" or "codium" or "cursor" => $"--remote ssh-remote+{host} {remotePath.Quoted()}",
+                "zed" => $"ssh://{host}{remotePath}".Quoted(),
+                _ => null,
+            };
+        }
+
+        private readonly string _icon;
         private Func<string, List<LaunchOption>> _optionsGenerator = null;
     }
 

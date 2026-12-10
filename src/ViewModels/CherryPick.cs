@@ -106,7 +106,8 @@ namespace SourceGit.ViewModels
                     foreach (var t in Targets)
                         builder.Append("(cherry picked from commit ").Append(t.SHA).Append(")\n");
 
-                    File.WriteAllText(Path.Combine(_repo.GitDir, "MERGE_MSG"), builder.ToString());
+                    var mergeMsg = builder.ToString();
+                    await Task.Run(() => Models.RepoFS.WriteAllText(Path.Combine(_repo.GitDir, "MERGE_MSG"), mergeMsg));
                 }
             }
 

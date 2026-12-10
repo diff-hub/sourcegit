@@ -14,6 +14,12 @@ namespace SourceGit.Commands
 
         public async Task<bool> OpenAsync()
         {
+            if (Models.RemoteRepo.IsRemote(WorkingDirectory))
+            {
+                Models.RemoteRepo.NotifyUnsupported(WorkingDirectory, "External merge tool");
+                return false;
+            }
+
             var tool = Native.OS.GetDiffMergeTool(false);
             if (tool == null)
             {

@@ -19,7 +19,7 @@ namespace SourceGit.Models
                 _singletonLock = File.Open(Path.Combine(Native.OS.DataDir, "process.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 IsFirstInstance = true;
                 _server = new NamedPipeServerStream(
-                    "SourceGitIPCChannel" + Environment.UserName,
+                    "SourceGitIPCChannel" + Environment.UserName + PipeSuffix,
                     PipeDirection.In,
                     -1,
                     PipeTransmissionMode.Byte,
@@ -37,7 +37,7 @@ namespace SourceGit.Models
         {
             try
             {
-                using (var client = new NamedPipeClientStream(".", "SourceGitIPCChannel" + Environment.UserName, PipeDirection.Out, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+                using (var client = new NamedPipeClientStream(".", "SourceGitIPCChannel" + Environment.UserName + PipeSuffix, PipeDirection.Out, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
                 {
                     client.Connect(1000);
                     if (!client.IsConnected)
@@ -90,6 +90,21 @@ namespace SourceGit.Models
                     if (!_cancellationTokenSource.IsCancellationRequested && _server.IsConnected)
                         _server.Disconnect();
                 }
+            }
+        }
+
+        // A side-by-side instance (custom data dir) must not forward to, or receive from, the main install or another
+        // side-by-side build, so the suffix is derived from the data dir itself.
+        private static string PipeSuffix
+        {
+            get
+            {
+                var dir = Environment.GetEnvironmentVariable("SOURCEGIT_DATA_DIR");
+                if (string.IsNullOrEmpty(dir))
+                    return string.Empty;
+
+                var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(dir));
+                return "-sbs-" + Convert.ToHexString(hash, 0, 4).ToLowerInvariant();
             }
         }
 

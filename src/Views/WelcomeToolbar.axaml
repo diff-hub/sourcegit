@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:m="using:SourceGit.Models"
              xmlns:vm="using:SourceGit.ViewModels"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="SourceGit.Views.WelcomeToolbar"
@@ -30,6 +31,10 @@
         <Path Width="14" Height="14" Data="{StaticResource Icons.Folder.Open}" Margin="0,2,0,0"/>
       </Button>
 
+      <Button Classes="icon_button" Width="32" Command="{Binding OpenRemoteRepository}" ToolTip.Tip="Open Remote Repository (SSH)" IsVisible="{x:Static m:RemoteRepo.IsSupported}">
+        <Path Width="15" Height="15" Data="{StaticResource Icons.Remote}" Margin="0,2,0,0"/>
+      </Button>
+
       <Button Classes="icon_button" Width="32" Command="{Binding OpenTerminal}" ToolTip.Tip="{DynamicResource Text.Welcome.OpenTerminal}">
         <Path Width="13" Height="13" Data="{StaticResource Icons.Terminal}"/>
       </Button>
@@ -42,6 +47,10 @@
 
       <Button Classes="icon_button" Width="32" Command="{Binding ScanDefaultCloneDir}" ToolTip.Tip="{DynamicResource Text.Welcome.ScanDefaultCloneDir}">
         <Path Width="14" Height="14" Data="{StaticResource Icons.Scan}"/>
+      </Button>
+
+      <Button Classes="icon_button" Width="32" Command="{Binding OpenRemoteHostsSettings}" ToolTip.Tip="Remote Hosts…" IsVisible="{x:Static m:RemoteRepo.IsSupported}">
+        <Path Width="15" Height="15" Data="{StaticResource Icons.Remote}" Margin="0,2,0,0"/>
       </Button>
     </StackPanel>
   </Grid>

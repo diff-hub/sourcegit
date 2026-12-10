@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:SourceGit.ViewModels"
+             mc:Ignorable="d" d:DesignWidth="400" d:DesignHeight="200"
+             x:Class="SourceGit.Views.RemoteFolderBrowser"
+             x:DataType="vm:RemoteFolderBrowser">
+  <Border BorderThickness="1" BorderBrush="{DynamicResource Brush.Border2}" CornerRadius="3" Background="{DynamicResource Brush.Contents}">
+    <Grid RowDefinitions="Auto,*">
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="6,4">
+        <TextBlock Grid.Column="0" Text="{Binding CurrentPath}" Foreground="{DynamicResource Brush.FG2}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        <ProgressBar Grid.Column="1" Width="60" IsIndeterminate="True" IsVisible="{Binding IsLoading}"
+                     Foreground="{DynamicResource Brush.Accent}" Background="{DynamicResource Brush.FG2}"/>
+      </Grid>
+
+      <TextBlock Grid.Row="1" Margin="6" Text="{Binding Error}" Foreground="OrangeRed" TextWrapping="Wrap"
+                 IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+
+      <ListBox Grid.Row="1"
+               Background="Transparent"
+               ItemsSource="{Binding Entries}"
+               SelectedItem="{Binding SelectedEntry, Mode=TwoWay}"
+               DoubleTapped="OnEntryDoubleTapped"
+               IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNullOrEmpty}}">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem">
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Padding" Value="6,0"/>
+          </Style>
+        </ListBox.Styles>
+        <ListBox.ItemTemplate>
+          <DataTemplate DataType="vm:RemoteFolderEntry">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Path Width="12" Height="12" Margin="0,0,6,0" Data="{StaticResource Icons.Folder}" Fill="{DynamicResource Brush.FG1}" IsVisible="{Binding !IsRepository}"/>
+              <Path Width="12" Height="12" Margin="0,0,6,0" Data="{StaticResource Icons.Bookmark}" Fill="#FFF05133" IsVisible="{Binding IsRepository}"/>
+              <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Grid>
+  </Border>
+</UserControl>

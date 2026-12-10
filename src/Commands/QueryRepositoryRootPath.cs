@@ -12,12 +12,19 @@ namespace SourceGit.Commands
 
         public Result GetResult()
         {
-            return ReadToEnd();
+            return ToVirtual(ReadToEnd());
         }
 
         public async Task<Result> GetResultAsync()
         {
-            return await ReadToEndAsync().ConfigureAwait(false);
+            return ToVirtual(await ReadToEndAsync().ConfigureAwait(false));
+        }
+
+        private Result ToVirtual(Result rs)
+        {
+            if (rs.IsSuccess && Models.RemoteRepo.IsRemote(WorkingDirectory))
+                rs.StdOut = Models.RemoteRepo.ToVirtual(WorkingDirectory, rs.StdOut.Trim());
+            return rs;
         }
     }
 }

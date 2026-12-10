@@ -21,6 +21,7 @@ namespace SourceGit.Commands
             var stream = new MemoryStream();
             try
             {
+                Models.RemoteRepo.Adapt(starter);
                 using var proc = Process.Start(starter)!;
                 await proc.StandardOutput.BaseStream.CopyToAsync(stream).ConfigureAwait(false);
                 await proc.WaitForExitAsync().ConfigureAwait(false);
@@ -49,6 +50,7 @@ namespace SourceGit.Commands
             var stream = new MemoryStream();
             try
             {
+                Models.RemoteRepo.Adapt(starter);
                 using var proc = Process.Start(starter)!;
                 await proc.StandardInput.WriteLineAsync("version https://git-lfs.github.com/spec/v1").ConfigureAwait(false);
                 await proc.StandardInput.WriteLineAsync($"oid sha256:{oid}").ConfigureAwait(false);

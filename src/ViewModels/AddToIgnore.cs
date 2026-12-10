@@ -33,18 +33,14 @@ namespace SourceGit.ViewModels
             ProgressDescription = "Adding Ignored File(s) ...";
 
             var file = StorageFile.GetFullPath(_repo.FullPath, _repo.GitDir);
-            if (!File.Exists(file))
+            var pattern = _pattern;
+            await Task.Run(() =>
             {
-                await File.WriteAllLinesAsync(file!, [_pattern]);
-            }
-            else
-            {
-                var org = await File.ReadAllTextAsync(file);
-                if (!org.EndsWith('\n'))
-                    await File.AppendAllLinesAsync(file, ["", _pattern]);
-                else
-                    await File.AppendAllLinesAsync(file, [_pattern]);
-            }
+                // RepoFS works for both local and remote repositories.
+                var org = Models.RepoFS.FileExists(file) ? Models.RepoFS.ReadAllText(file) : string.Empty;
+                var prefix = org.Length == 0 || org.EndsWith('\n') ? org : org + "\n";
+                Models.RepoFS.WriteAllText(file!, prefix + pattern + "\n");
+            });
 
             _repo.MarkWorkingCopyDirtyManually();
             return true;

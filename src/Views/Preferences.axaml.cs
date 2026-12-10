@@ -104,6 +104,15 @@ namespace SourceGit.Views
             set => SetValue(SelectedOpenAIServiceProperty, value);
         }
 
+        public static readonly StyledProperty<Models.RemoteHost> SelectedRemoteHostProperty =
+            AvaloniaProperty.Register<Preferences, Models.RemoteHost>(nameof(SelectedRemoteHost));
+
+        public Models.RemoteHost SelectedRemoteHost
+        {
+            get => GetValue(SelectedRemoteHostProperty);
+            set => SetValue(SelectedRemoteHostProperty, value);
+        }
+
         public static readonly StyledProperty<Models.CustomAction> SelectedCustomActionProperty =
             AvaloniaProperty.Register<Preferences, Models.CustomAction>(nameof(SelectedCustomAction));
 
@@ -158,6 +167,10 @@ namespace SourceGit.Views
         protected override async void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
             base.OnPropertyChanged(change);
+
+            // Check a host's state when it is selected, so the page shows live connection/agent status.
+            if (change.Property == SelectedRemoteHostProperty && SelectedRemoteHost is { State: Models.RemoteHostState.Unknown } selectedHost)
+                _ = selectedHost.ConnectAsync();
 
             if (change.Property == GPGFormatProperty)
             {
@@ -395,6 +408,63 @@ namespace SourceGit.Views
         private void OnGitInstallPathChanged(object sender, TextChangedEventArgs e)
         {
             UpdateGitVersion();
+        }
+
+        public void SelectRemoteHostsTab()
+        {
+            PreferencesTabs.SelectedIndex = PreferencesTabs.ItemCount - 1;
+        }
+
+        private void OnAddRemoteHost(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button)
+                return;
+
+            var existing = new HashSet<string>();
+            foreach (var h in ViewModels.Preferences.Instance.RemoteHosts)
+                existing.Add(h.Name);
+
+            var menu = new ContextMenu();
+            foreach (var name in Models.SshConfig.ListHosts())
+            {
+                if (existing.Contains(name))
+                    continue;
+
+                var item = new MenuItem() { Header = name };
+                item.Click += (_, ev) =>
+                {
+                    AddRemoteHost(name);
+                    ev.Handled = true;
+                };
+                menu.Items.Add(item);
+            }
+
+            if (menu.Items.Count == 0)
+                menu.Items.Add(new MenuItem() { Header = "All hosts from ~/.ssh/config are already added", IsEnabled = false });
+
+            menu.Open(button);
+            e.Handled = true;
+        }
+
+        private void AddRemoteHost(string name)
+        {
+            var host = Models.RemoteHost.Get(name);
+            host.Enabled = true;
+            if (!ViewModels.Preferences.Instance.RemoteHosts.Contains(host))
+                ViewModels.Preferences.Instance.RemoteHosts.Add(host);
+            SelectedRemoteHost = host;
+        }
+
+        private void OnRemoveSelectedRemoteHost(object sender, RoutedEventArgs e)
+        {
+            if (SelectedRemoteHost == null)
+                return;
+
+            // Hosts still used by repositories in the list come back automatically, but disabled.
+            SelectedRemoteHost.Enabled = false;
+            ViewModels.Preferences.Instance.RemoteHosts.Remove(SelectedRemoteHost);
+            SelectedRemoteHost = null;
+            e.Handled = true;
         }
 
         private void OnAddOpenAIService(object sender, RoutedEventArgs e)

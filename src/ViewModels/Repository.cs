@@ -24,6 +24,16 @@ namespace SourceGit.ViewModels
             get;
         }
 
+        /// <summary>The SSH host of a remote repository, or null for a local one.</summary>
+        public Models.RemoteHost RemoteHost
+        {
+            get;
+        }
+
+        public bool IsRemote => RemoteHost != null;
+
+        public string DisplayPath => Models.RemoteRepo.ToDisplay(FullPath);
+
         public string GitDir
         {
             get;
@@ -451,16 +461,17 @@ namespace SourceGit.ViewModels
             IsBare = isBare;
             FullPath = path.Replace('\\', '/').TrimEnd('/');
             GitDir = gitDir.Replace('\\', '/').TrimEnd('/');
+            RemoteHost = Models.RemoteRepo.HostOf(FullPath);
 
             var commonDirFile = Path.Combine(GitDir, "commondir");
             var isWorktree = GitDir.IndexOf("/worktrees/", StringComparison.Ordinal) > 0 &&
-                          File.Exists(commonDirFile);
+                          Models.RepoFS.FileExists(commonDirFile);
 
             if (isWorktree)
             {
-                var commonDir = File.ReadAllText(commonDirFile).Trim();
+                var commonDir = Models.RepoFS.ReadAllText(commonDirFile).Trim();
                 if (Path.IsPathRooted(commonDir))
-                    commonDir = new DirectoryInfo(commonDir).FullName;
+                    commonDir = new DirectoryInfo(Models.RemoteRepo.ToVirtual(GitDir, commonDir)).FullName;
                 else
                     commonDir = new DirectoryInfo(Path.Combine(GitDir, commonDir)).FullName;
 
@@ -477,6 +488,13 @@ namespace SourceGit.ViewModels
 
         public void Open()
         {
+            if (RemoteHost != null)
+            {
+                RemoteHost.Acquire();
+                RemoteHost.StatusChanged += OnRemoteHostStatusChanged;
+                Task.Run(() => _remoteLFSEnabled = ComputeLFSEnabled());
+            }
+
             try
             {
                 _watcher = new Models.Watcher(this, FullPath, _gitCommonDir);
@@ -499,9 +517,24 @@ namespace SourceGit.ViewModels
 
         public void Close()
         {
+            if (RemoteHost != null)
+            {
+                RemoteHost.StatusChanged -= OnRemoteHostStatusChanged;
+                RemoteHost.Release();
+            }
+
             var commitMessage = _workingCopy.CommitMessage;
             if (!string.IsNullOrEmpty(commitMessage) && _workingCopy.InProgressContext != null)
-                File.WriteAllText(Path.Combine(GitDir, "MERGE_MSG"), commitMessage);
+            {
+                try
+                {
+                    Models.RepoFS.WriteAllText(Path.Combine(GitDir, "MERGE_MSG"), commitMessage);
+                }
+                catch
+                {
+                    // The remote host may be offline. The message is still kept in UI states below.
+                }
+            }
 
             _uiStates.LastCommitMessage = commitMessage;
             _uiStates.Save();
@@ -575,13 +608,22 @@ namespace SourceGit.ViewModels
 
         public bool IsLFSEnabled()
         {
+            // Remote: computed in the background when the repository opens, to keep SSH round-trips off the UI thread.
+            if (RemoteHost != null)
+                return _remoteLFSEnabled;
+
+            return ComputeLFSEnabled();
+        }
+
+        private bool ComputeLFSEnabled()
+        {
             var path = Path.Combine(FullPath, ".git", "hooks", "pre-push");
-            if (!File.Exists(path))
+            if (!Models.RepoFS.FileExists(path))
                 return false;
 
             try
             {
-                var content = File.ReadAllText(path);
+                var content = Models.RepoFS.ReadAllText(path);
                 return content.Contains("git lfs pre-push");
             }
             catch
@@ -1350,13 +1392,14 @@ namespace SourceGit.ViewModels
                     .ConfigureAwait(false);
 
                 changes.Sort((l, r) => Models.NumericSort.Compare(l.Path, r.Path));
+                var probe = WorkingCopy.Probe(GitDir);
 
                 Dispatcher.UIThread.Invoke(() =>
                 {
                     if (token.IsCancellationRequested)
                         return;
 
-                    _workingCopy.SetData(changes);
+                    _workingCopy.SetData(changes, probe);
                     LocalChangesCount = changes.Count;
                     OnPropertyChanged(nameof(InProgressContext));
                     GetOwnerPage()?.ChangeDirtyState(Models.DirtyState.HasLocalChanges, changes.Count == 0);
@@ -1874,8 +1917,39 @@ namespace SourceGit.ViewModels
             return null;
         }
 
+        public async Task ReconnectRemoteAsync()
+        {
+            if (RemoteHost != null && await RemoteHost.ConnectAsync(true))
+                RemoteHost.RefreshAgentStatus();
+        }
+
+        public async Task InstallRemoteAgentAsync()
+        {
+            if (RemoteHost != null)
+                await RemoteHost.InstallAgentAsync();
+        }
+
+        public void OpenRemoteHostsSettings()
+        {
+            App.ShowRemoteHostsSettings();
+        }
+
+        private void OnRemoteHostStatusChanged(Models.RemoteHost host)
+        {
+            if (host.IsOnline && _remoteWasOffline)
+            {
+                SendNotification($"Reconnected to {host.Name}.");
+                RefreshAll();
+            }
+
+            _remoteWasOffline = host.IsOffline;
+        }
+
         private void AutoFetchByTimer(object sender)
         {
+            if (RemoteHost is { IsOnline: false })
+                return;
+
             try
             {
                 Dispatcher.UIThread.Invoke(AutoFetchOnUIThread);
@@ -1902,7 +1976,7 @@ namespace SourceGit.ViewModels
                 }
 
                 var lockFile = Path.Combine(GitDir, "index.lock");
-                if (File.Exists(lockFile))
+                if (Models.RepoFS.FileExists(lockFile))
                     return;
 
                 var now = DateTime.Now;
@@ -1945,6 +2019,8 @@ namespace SourceGit.ViewModels
         private ulong _queryLocalChangesTimes = 0;
 
         private Models.Watcher _watcher = null;
+        private volatile bool _remoteLFSEnabled = false;
+        private bool _remoteWasOffline = false;
         private Histories _histories = null;
         private WorkingCopy _workingCopy = null;
         private StashesPage _stashesPage = null;

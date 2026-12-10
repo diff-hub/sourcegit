@@ -23,7 +23,12 @@ namespace SourceGit.ViewModels
             set
             {
                 var normalized = value.Replace('\\', '/').TrimEnd('/');
-                SetProperty(ref _id, normalized);
+                if (SetProperty(ref _id, normalized))
+                {
+                    OnPropertyChanged(nameof(IsRemote));
+                    OnPropertyChanged(nameof(RemoteHost));
+                    OnPropertyChanged(nameof(DisplayPath));
+                }
             }
         }
 
@@ -42,7 +47,14 @@ namespace SourceGit.ViewModels
         public bool IsRepository
         {
             get => _isRepository;
-            set => SetProperty(ref _isRepository, value);
+            set
+            {
+                if (SetProperty(ref _isRepository, value))
+                {
+                    OnPropertyChanged(nameof(IsRemote));
+                    OnPropertyChanged(nameof(RemoteHost));
+                }
+            }
         }
 
         public bool IsExpanded
@@ -59,9 +71,19 @@ namespace SourceGit.ViewModels
         }
 
         [JsonIgnore]
+        public bool IsRemote => _isRepository && Models.RemoteRepo.IsRemote(_id);
+
+        /// <summary>The SSH host for remote repositories (bindable state for icons), null otherwise.</summary>
+        [JsonIgnore]
+        public Models.RemoteHost RemoteHost => IsRemote ? Models.RemoteRepo.HostOf(_id) : null;
+
+        [JsonIgnore]
+        public string DisplayPath => Models.RemoteRepo.ToDisplay(_id);
+
+        [JsonIgnore]
         public bool IsInvalid
         {
-            get => _isRepository && !Directory.Exists(_id);
+            get => _isRepository && !Models.RemoteRepo.IsRemote(_id) && !Directory.Exists(_id);
         }
 
         [JsonIgnore]
@@ -166,7 +188,18 @@ namespace SourceGit.ViewModels
                 return;
             }
 
-            if (!Directory.Exists(_id))
+            if (Models.RemoteRepo.IsRemote(_id))
+            {
+                // Never block on, or keep probing, a host that is offline.
+                var host = Models.RemoteRepo.HostOf(_id);
+                if (host.IsOffline || !await host.ConnectAsync())
+                {
+                    _lastUpdateStatus = DateTime.Now;
+                    Status = null;
+                    return;
+                }
+            }
+            else if (!Directory.Exists(_id))
             {
                 _lastUpdateStatus = DateTime.Now;
                 Status = null;
@@ -186,7 +219,7 @@ namespace SourceGit.ViewModels
 
         public void LoadMinimalInfo(string gitDir)
         {
-            var savedTo = Path.Combine(gitDir, "sourcegit.node");
+            var savedTo = Path.Combine(Models.RepoFS.LocalStateDir(gitDir), "sourcegit.node");
             if (!File.Exists(savedTo))
                 return;
 
@@ -205,7 +238,7 @@ namespace SourceGit.ViewModels
 
         public void SaveMinimalInfo(string gitDir)
         {
-            var savedTo = Path.Combine(gitDir, "sourcegit.node");
+            var savedTo = Path.Combine(Models.RepoFS.LocalStateDir(gitDir), "sourcegit.node");
             var minimalInfo = new RepositoryNodeMinimalInfo
             {
                 FriendlyName = Name,

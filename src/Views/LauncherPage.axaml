@@ -25,6 +25,10 @@
           <DataTemplate DataType="vm:Repository">
             <v:RepositoryToolbar/>
           </DataTemplate>
+
+          <DataTemplate DataType="vm:RemotePlaceholder">
+            <Grid/>
+          </DataTemplate>
         </ContentControl.DataTemplates>
       </ContentControl>
     </Border>
@@ -39,6 +43,10 @@
 
           <DataTemplate DataType="vm:Repository">
             <v:Repository/>
+          </DataTemplate>
+
+          <DataTemplate DataType="vm:RemotePlaceholder">
+            <v:RemotePlaceholder/>
           </DataTemplate>
         </ContentControl.DataTemplates>
       </ContentControl>

@@ -62,6 +62,7 @@ namespace SourceGit.Commands
 
             try
             {
+                Models.RemoteRepo.Adapt(starter);
                 using var proc = Process.Start(starter)!;
                 await proc.StandardOutput.BaseStream.CopyToAsync(writer).ConfigureAwait(false);
                 await proc.WaitForExitAsync().ConfigureAwait(false);

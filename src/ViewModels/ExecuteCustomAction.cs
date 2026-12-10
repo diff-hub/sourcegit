@@ -211,6 +211,12 @@ namespace SourceGit.ViewModels
 
         public override async Task<bool> Sure()
         {
+            if (Models.RemoteRepo.IsRemote(_repo.FullPath))
+            {
+                Models.RemoteRepo.NotifyUnsupported(_repo.FullPath, "Custom actions");
+                return true;
+            }
+
             using var lockWatcher = _repo.LockWatcher();
             ProgressDescription = "Run custom action ...";
 

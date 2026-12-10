@@ -40,7 +40,7 @@ namespace SourceGit.ViewModels
 
         public static async Task<ImageSource> FromFileAsync(string fullpath, Models.ImageDecoder decoder)
         {
-            await using var stream = File.OpenRead(fullpath);
+            await using Stream stream = Models.RemoteRepo.IsRemote(fullpath) ? new MemoryStream(Models.RepoFS.ReadAllBytes(fullpath)) : File.OpenRead(fullpath);
             return await Task.Run(() => LoadFromStream(stream, decoder)).ConfigureAwait(false);
         }
 

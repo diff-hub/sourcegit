@@ -20,7 +20,7 @@ namespace SourceGit.Commands
             if (!rs.IsSuccess)
                 return null;
 
-            var stdout = rs.StdOut.Trim();
+            var stdout = Models.RemoteRepo.ToVirtual(WorkingDirectory, rs.StdOut.Trim());
             if (string.IsNullOrEmpty(stdout))
                 return null;
 

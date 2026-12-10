@@ -227,7 +227,7 @@ namespace SourceGit.ViewModels
                             }
 
                             var fullPath = Path.Combine(_repo, _option.Path);
-                            if (File.Exists(fullPath))
+                            if (Models.RepoFS.FileExists(fullPath))
                             {
                                 var newImage = await ImageSource.FromFileAsync(fullPath, imgDecoder).ConfigureAwait(false);
                                 imgDiff.New = newImage.Bitmap;
@@ -249,7 +249,7 @@ namespace SourceGit.ViewModels
                         {
                             var fullPath = Path.Combine(_repo, _option.Path);
                             binaryDiff.OldSize = await new Commands.QueryFileSize(_repo, oldPath, "HEAD").GetResultAsync().ConfigureAwait(false);
-                            binaryDiff.NewSize = File.Exists(fullPath) ? new FileInfo(fullPath).Length : 0;
+                            binaryDiff.NewSize = Models.RepoFS.FileSize(fullPath);
                         }
                         rs = binaryDiff;
                     }
@@ -291,7 +291,7 @@ namespace SourceGit.ViewModels
 
         private async Task<Models.RevisionSubmodule> QuerySubmoduleRevisionAsync(string repo, string sha)
         {
-            if (!File.Exists(Path.Combine(repo, ".git")))
+            if (!await Task.Run(() => Models.RepoFS.FileExists(Path.Combine(repo, ".git"))))
                 return new Models.RevisionSubmodule() { Commit = new Models.Commit() { SHA = sha } };
 
             var uncommittedChangesCount = 0;

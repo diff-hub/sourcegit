@@ -47,7 +47,7 @@ namespace SourceGit.ViewModels
 
             CanMerge = _change.ConflictReason is Models.ConflictReason.BothAdded or Models.ConflictReason.BothModified;
             if (CanMerge)
-                CanMerge = !Directory.Exists(Path.Combine(repo.FullPath, change.Path)); // Cannot merge directories (submodules)
+                CanMerge = !Models.RepoFS.DirectoryExists(Path.Combine(repo.FullPath, change.Path)); // Cannot merge directories (submodules)
 
             if (CanMerge)
                 IsResolved = new Commands.IsConflictResolved(repo.FullPath, change).GetResult();

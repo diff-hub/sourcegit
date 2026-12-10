@@ -1,0 +1,57 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:SourceGit.ViewModels"
+             xmlns:c="using:SourceGit.Converters"
+             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+             x:Class="SourceGit.Views.RemotePlaceholder"
+             x:DataType="vm:RemotePlaceholder">
+  <Grid Background="{DynamicResource Brush.Contents}">
+    <StackPanel Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
+      <Path Width="64" Height="64" HorizontalAlignment="Center"
+            Data="{StaticResource Icons.Remote}"
+            Fill="{Binding Host.State, Converter={x:Static c:RemoteHostConverters.ToBrush}}"/>
+
+      <TextBlock Margin="0,16,0,0" HorizontalAlignment="Center" FontSize="18" FontWeight="Bold" Text="{Binding Title}"/>
+      <TextBlock Margin="0,6,0,0" HorizontalAlignment="Center" Foreground="{DynamicResource Brush.FG2}" Text="{Binding DisplayPath}"/>
+
+      <ProgressBar Margin="0,16,0,0" Width="240" HorizontalAlignment="Center"
+                   IsIndeterminate="True"
+                   IsVisible="{Binding IsOpening}"
+                   Foreground="{DynamicResource Brush.Accent}" Background="{DynamicResource Brush.FG2}"/>
+
+      <Border Margin="0,16,0,0" Padding="12,8" CornerRadius="4" Background="{DynamicResource Brush.Popup}"
+              IsVisible="{Binding !IsOpening}">
+        <StackPanel Orientation="Vertical">
+          <TextBlock Text="{Binding OpenError}" TextWrapping="Wrap" Foreground="OrangeRed"
+                     IsVisible="{Binding OpenError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+          <StackPanel Orientation="Vertical" IsVisible="{Binding Host.IsOffline}">
+            <TextBlock TextWrapping="Wrap">
+              <Run Text="SourceGit cannot reach"/>
+              <Run Text="{Binding Host.Name}" FontWeight="Bold"/>
+              <Run Text="over SSH. The tab stays here and opens automatically when the host comes back."/>
+            </TextBlock>
+            <TextBlock Margin="0,8,0,0" Text="{Binding Host.LastError}" TextWrapping="Wrap" FontSize="11"
+                       Foreground="{DynamicResource Brush.FG2}"
+                       IsVisible="{Binding Host.LastError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{DynamicResource Brush.FG2}"
+                       Text="{Binding Host.LastChecked, StringFormat=Last checked: {0:HH:mm:ss}}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <StackPanel Margin="0,16,0,0" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8"
+                  IsVisible="{Binding !IsOpening}">
+        <Button Height="28" Padding="14,0" Content="Retry" Command="{Binding RetryAsync}"/>
+        <Button Height="28" Padding="14,0" Content="Wake host" Command="{Binding WakeAsync}"
+                IsVisible="{Binding HasWakeCommand}"
+                IsEnabled="{Binding !Host.IsBusy}"/>
+        <Button Height="28" Padding="14,0" Content="Host settings…" Command="{Binding OpenHostSettings}"/>
+      </StackPanel>
+
+      <TextBlock Margin="0,8,0,0" HorizontalAlignment="Center" Foreground="{DynamicResource Brush.FG2}"
+                 Text="{Binding Host.BusyText}" IsVisible="{Binding Host.IsBusy}"/>
+    </StackPanel>
+  </Grid>
+</UserControl>

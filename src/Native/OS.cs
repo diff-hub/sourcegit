@@ -82,6 +82,12 @@ namespace SourceGit.Native
             set;
         } = string.Empty;
 
+        public static string ShellOrTerminalType
+        {
+            get;
+            set;
+        } = string.Empty;
+
         public static List<Models.ExternalTool> ExternalTools
         {
             get;
@@ -132,7 +138,9 @@ namespace SourceGit.Native
 
         public static void SetupDataDir()
         {
-            DataDir = _backend.GetDataDir();
+            // Allows running a side-by-side build with its own settings, e.g. SOURCEGIT_DATA_DIR=~/.sourcegit-pilot
+            var customDataDir = Environment.GetEnvironmentVariable("SOURCEGIT_DATA_DIR");
+            DataDir = string.IsNullOrEmpty(customDataDir) ? _backend.GetDataDir() : Path.GetFullPath(customDataDir);
             if (!Directory.Exists(DataDir))
                 Directory.CreateDirectory(DataDir);
         }
@@ -210,6 +218,7 @@ namespace SourceGit.Native
         {
             ShellOrTerminal = shell != null ? _backend.FindTerminal(shell) : string.Empty;
             ShellOrTerminalArgs = shell.Args;
+            ShellOrTerminalType = shell?.Type ?? string.Empty;
         }
 
         public static Models.DiffMergeTool GetDiffMergeTool(bool onlyDiff)
@@ -249,6 +258,12 @@ namespace SourceGit.Native
 
         public static void OpenInFileManager(string path)
         {
+            if (Models.RemoteRepo.IsRemote(path))
+            {
+                Models.RemoteRepo.NotifyUnsupported(path, "Open in file manager");
+                return;
+            }
+
             _backend.OpenInFileManager(path);
         }
 
@@ -259,14 +274,77 @@ namespace SourceGit.Native
 
         public static void OpenTerminal(string workdir)
         {
+            if (Models.RemoteRepo.TryParse(workdir, out var host, out var remoteDir))
+            {
+                OpenRemoteTerminal(workdir, host, remoteDir);
+                return;
+            }
+
             if (string.IsNullOrEmpty(ShellOrTerminal))
                 Models.Notification.Send(workdir, "Terminal is not specified! Please confirm that the correct shell/terminal has been configured.", true);
             else
                 _backend.OpenTerminal(workdir, ShellOrTerminalArgs);
         }
 
+        // Opens the configured terminal emulator running `ssh -t host` in the repository folder. Reuses the
+        // connection's control socket, so it opens instantly and needs no extra authentication.
+        private static void OpenRemoteTerminal(string workdir, string hostName, string remoteDir)
+        {
+            if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(ShellOrTerminal))
+            {
+                Models.RemoteRepo.NotifyUnsupported(workdir, "Open in terminal");
+                return;
+            }
+
+            // How each terminal takes "run this command" (null = command goes right after the options).
+            var execFlag = ShellOrTerminalType switch
+            {
+                "gnome-terminal" => "--",
+                "ptyxis" => "--new-window --",
+                "wezterm" => "start --",
+                "xfce4-terminal" or "mate-terminal" or "deepin-terminal" => "-x",
+                "foot" or "kitty" => null,
+                _ => "-e",
+            };
+
+            var host = Models.RemoteHost.Get(hostName);
+            var ssh = new List<string>();
+            host.AddSshOptions(ssh, 0, false);
+            ssh.Remove("-T");
+            ssh.Add("-t");
+            ssh.Add(hostName);
+            ssh.Add($"cd {Models.RemoteRepo.Quote(remoteDir)} && exec \"${{SHELL:-/bin/sh}}\" -l");
+
+            var start = new ProcessStartInfo();
+            start.FileName = ShellOrTerminal;
+            start.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (execFlag != null)
+            {
+                foreach (var a in execFlag.Split(' '))
+                    start.ArgumentList.Add(a);
+            }
+            start.ArgumentList.Add("ssh");
+            foreach (var a in ssh)
+                start.ArgumentList.Add(a);
+
+            try
+            {
+                Process.Start(start);
+            }
+            catch (Exception e)
+            {
+                Models.Notification.Send(workdir, $"Failed to start '{ShellOrTerminal}'. Reason: {e.Message}", true);
+            }
+        }
+
         public static void OpenWithDefaultEditor(string file)
         {
+            if (Models.RemoteRepo.IsRemote(file))
+            {
+                Models.RemoteRepo.NotifyUnsupported(file, "Open with default editor");
+                return;
+            }
+
             _backend.OpenWithDefaultEditor(file);
         }
 
@@ -281,6 +359,9 @@ namespace SourceGit.Native
 
         public static string GetRelativePathToHome(string path)
         {
+            if (Models.RemoteRepo.IsRemote(path))
+                return Models.RemoteRepo.ToDisplay(path);
+
             if (OperatingSystem.IsWindows())
                 return path;
 

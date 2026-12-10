@@ -46,6 +46,19 @@ namespace SourceGit
             }
         });
 
+        public static async void ShowRemoteHostsSettings()
+        {
+            if (!Models.RemoteRepo.IsSupported)
+                return;
+
+            if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } owner })
+            {
+                var dialog = new Views.Preferences();
+                dialog.SelectRemoteHostsTab();
+                await dialog.ShowDialog(owner);
+            }
+        }
+
         public static readonly Command OpenHotkeysCommand = new Command(async _ =>
         {
             if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } owner })

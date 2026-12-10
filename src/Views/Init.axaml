@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:SourceGit.ViewModels"
+             xmlns:c="using:SourceGit.Converters"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="SourceGit.Views.Init"
              x:DataType="vm:Init">
@@ -29,7 +30,7 @@
                  HorizontalAlignment="Right" VerticalAlignment="Center"
                  Margin="0,0,8,0"/>
       <TextBlock Grid.Row="0" Grid.Column="1"
-                 Text="{Binding TargetPath}"/>
+                 Text="{Binding TargetPath, Converter={x:Static c:PathConverters.RelativeToHome}}"/>
 
       <TextBlock Grid.Row="1" Grid.Column="1"
                  Foreground="{DynamicResource Brush.FG2}"

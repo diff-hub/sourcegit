@@ -42,6 +42,7 @@ namespace SourceGit.Commands
             {
                 try
                 {
+                    Models.RemoteRepo.Adapt(starter);
                     using var proc = Process.Start(starter)!;
 
                     if (input != null)

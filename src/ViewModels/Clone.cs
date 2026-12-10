@@ -108,6 +108,10 @@ namespace SourceGit.ViewModels
 
         public static ValidationResult ValidateParentFolder(string folder, ValidationContext _)
         {
+            // `host:/path` clones on an SSH host; it is checked when the clone starts.
+            if (Models.RemoteRepo.IsRemote(Models.RemoteRepo.Normalize(folder)))
+                return ValidationResult.Success;
+
             if (!Directory.Exists(folder))
                 return new ValidationResult("Given path can NOT be found");
             return ValidationResult.Success;
@@ -117,16 +121,39 @@ namespace SourceGit.ViewModels
         {
             ProgressDescription = "Clone ...";
 
+            var parentFolder = Models.RemoteRepo.Normalize(_parentFolder);
+            var isRemote = Models.RemoteRepo.IsRemote(parentFolder);
+            if (isRemote)
+            {
+                var host = Models.RemoteRepo.HostOf(parentFolder);
+                ProgressDescription = $"Connecting to {host.Name} ...";
+                if (!await host.ConnectAsync(host.IsOffline))
+                {
+                    Models.Notification.Send(_pageId, $"Cannot clone: {host.Name} is offline. {host.LastError}", true);
+                    return false;
+                }
+
+                if (!await Task.Run(() => Models.RepoFS.DirectoryExists(parentFolder)))
+                {
+                    Models.Notification.Send(_pageId, $"Folder '{Models.RemoteRepo.ToDisplay(parentFolder)}' does not exist.", true);
+                    return false;
+                }
+
+                ProgressDescription = $"Clone on {host.Name} ...";
+            }
+
             var log = new CommandLog("Clone");
             Use(log);
 
-            var succ = await new Commands.Clone(_pageId, _parentFolder, _remote, _local, _useSSH ? _sshKey : "", _extraArgs)
+            // On a remote host git uses the host's own SSH keys; a local key file means nothing there.
+            var sshKey = _useSSH && !isRemote ? _sshKey : "";
+            var succ = await new Commands.Clone(_pageId, parentFolder, _remote, _local, sshKey, _extraArgs)
                 .Use(log)
                 .ExecAsync();
             if (!succ)
                 return false;
 
-            var path = _parentFolder;
+            var path = parentFolder;
             if (!string.IsNullOrEmpty(_local))
             {
                 path = Path.GetFullPath(Path.Combine(path, _local));
@@ -142,13 +169,13 @@ namespace SourceGit.ViewModels
                 path = Path.GetFullPath(Path.Combine(path, name));
             }
 
-            if (!Directory.Exists(path))
+            if (!await Task.Run(() => Models.RepoFS.DirectoryExists(path)))
             {
-                Models.Notification.Send(_pageId, $"Folder '{path}' can NOT be found", true);
+                Models.Notification.Send(_pageId, $"Folder '{Models.RemoteRepo.ToDisplay(path)}' can NOT be found", true);
                 return false;
             }
 
-            if (_useSSH && !string.IsNullOrEmpty(_sshKey))
+            if (!string.IsNullOrEmpty(sshKey))
             {
                 await new Commands.Config(path)
                     .Use(log)

@@ -541,7 +541,7 @@ namespace SourceGit.Views
                         hasExtra = true;
                     }
 
-                    if (File.Exists(path) && repo.IsLFSEnabled())
+                    if (Models.RepoFS.FileExistsOrRemote(path) && repo.IsLFSEnabled())
                     {
                         var lfs = new MenuItem();
                         lfs.Header = App.Text("GitLFS");
@@ -1039,7 +1039,7 @@ namespace SourceGit.Views
                 menu.Items.Add(patch);
                 menu.Items.Add(new MenuItem() { Header = "-" });
 
-                if (File.Exists(path) && repo.IsLFSEnabled())
+                if (Models.RepoFS.FileExistsOrRemote(path) && repo.IsLFSEnabled())
                 {
                     var lfs = new MenuItem();
                     lfs.Header = App.Text("GitLFS");

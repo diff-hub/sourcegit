@@ -674,7 +674,7 @@ namespace SourceGit.Views
                 menu.Items.Add(resetToThisRevision);
                 menu.Items.Add(new MenuItem() { Header = "-" });
 
-                if (repo.Remotes.Count > 0 && File.Exists(fullPath) && repo.IsLFSEnabled())
+                if (repo.Remotes.Count > 0 && Models.RepoFS.FileExistsOrRemote(fullPath) && repo.IsLFSEnabled())
                 {
                     var lfs = new MenuItem();
                     lfs.Header = App.Text("GitLFS");

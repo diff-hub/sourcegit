@@ -930,6 +930,29 @@
       </Grid>
     </Grid>
 
+    <!-- Right (Remote host offline) -->
+    <Border Grid.Column="2" Margin="12" HorizontalAlignment="Center" VerticalAlignment="Top"
+            Effect="drop-shadow(0 0 12 #A0000000)"
+            IsVisible="{Binding RemoteHost.IsOffline, FallbackValue=False}">
+      <Border Background="{DynamicResource Brush.Popup}" CornerRadius="6" BorderThickness="0,0,0,3" BorderBrush="Gray">
+        <Grid ColumnDefinitions="Auto,*,Auto" Margin="12,8">
+          <Path Grid.Column="0" Width="16" Height="16" Margin="0,0,10,0" Fill="Gray" Data="{StaticResource Icons.Remote}"/>
+          <StackPanel Grid.Column="1" Orientation="Vertical" VerticalAlignment="Center">
+            <TextBlock FontWeight="Bold">
+              <Run Text="{Binding RemoteHost.Name, FallbackValue={x:Null}}"/>
+              <Run Text="is offline — reconnecting automatically…"/>
+            </TextBlock>
+            <TextBlock Text="{Binding RemoteHost.LastError, FallbackValue={x:Null}}"
+                       Foreground="{DynamicResource Brush.FG2}" FontSize="11"
+                       MaxWidth="420" TextWrapping="Wrap"
+                       IsVisible="{Binding RemoteHost.LastError, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}"/>
+          </StackPanel>
+          <Button Grid.Column="2" Margin="12,0,0,0" Height="26" Padding="10,0" VerticalAlignment="Center"
+                  Content="Retry now" Command="{Binding ReconnectRemoteAsync}"/>
+        </Grid>
+      </Border>
+    </Border>
+
     <!-- Right (Auto-Fetch) -->
     <Border Grid.Column="2" Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center" Effect="drop-shadow(0 0 12 #A0000000)" IsVisible="{Binding IsAutoFetching}">
       <Border Background="{DynamicResource Brush.Popup}" CornerRadius="6">

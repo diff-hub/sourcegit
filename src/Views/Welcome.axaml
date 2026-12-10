@@ -148,7 +148,14 @@
                             IsChecked="{Binding IsExpanded}"
                             IsVisible="{Binding !IsRepository}"/>
 
-              <StackPanel Grid.Column="2" Orientation="Horizontal" ClipToBounds="True">
+              <StackPanel Grid.Column="2" Orientation="Horizontal" ClipToBounds="True"
+                          Opacity="{Binding RemoteHost.State, Converter={x:Static c:RemoteHostConverters.ToOpacity}, FallbackValue=1}">
+                <Path Width="13" Height="13" Margin="0,1,6,0"
+                      VerticalAlignment="Center"
+                      Data="{StaticResource Icons.Remote}"
+                      IsVisible="{Binding IsRemote}"
+                      Fill="{Binding RemoteHost.State, Converter={x:Static c:RemoteHostConverters.ToBrush}, FallbackValue={x:Null}}"
+                      ToolTip.Tip="{Binding RemoteHost.StatusText, FallbackValue={x:Null}}"/>
                 <TextBlock VerticalAlignment="Center" Text="{Binding Name}"/>
                 <TextBlock Margin="4,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Brush.FG2}" Text="{Binding Id, StringFormat=({0}), Converter={x:Static c:PathConverters.RelativeToHome}}">
                   <TextBlock.IsVisible>

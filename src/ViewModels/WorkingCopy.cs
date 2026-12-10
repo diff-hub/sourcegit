@@ -229,8 +229,51 @@ namespace SourceGit.ViewModels
             _repo = repo;
         }
 
-        public void SetData(List<Models.Change> changes)
+        /// <summary>
+        ///     Snapshot of the in-progress markers in the git dir. Built off the UI thread, because for remote
+        ///     repositories each file check is an SSH round-trip.
+        /// </summary>
+        public class InProgressProbe
         {
+            public HashSet<string> Existing { get; init; } = [];
+            public string MergeMsg { get; init; }
+            public string RebaseMsg { get; init; }
+        }
+
+        public static InProgressProbe Probe(string gitDir)
+        {
+            var cherryPickHead = Path.Combine(gitDir, "CHERRY_PICK_HEAD");
+            var rebaseMerge = Path.Combine(gitDir, "rebase-merge");
+            var rebaseApply = Path.Combine(gitDir, "rebase-apply");
+            var revertHead = Path.Combine(gitDir, "REVERT_HEAD");
+            var mergeHead = Path.Combine(gitDir, "MERGE_HEAD");
+            var mergeMsg = Path.Combine(gitDir, "MERGE_MSG");
+            var rebaseMsg = Path.Combine(gitDir, "rebase-merge", "message");
+            var exists = Models.RepoFS.WhichExist(cherryPickHead, rebaseMerge, rebaseApply, revertHead, mergeHead, mergeMsg, rebaseMsg);
+
+            return new InProgressProbe()
+            {
+                Existing = exists,
+                MergeMsg = exists.Contains(mergeMsg) ? TryRead(mergeMsg) : null,
+                RebaseMsg = exists.Contains(rebaseMsg) ? TryRead(rebaseMsg) : null,
+            };
+
+            static string TryRead(string file)
+            {
+                try
+                {
+                    return Models.RepoFS.ReadAllText(file).Trim();
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+        }
+
+        public void SetData(List<Models.Change> changes, InProgressProbe probe = null)
+        {
+            _probe = probe;
             if (!IsChanged(_cached, changes))
             {
                 HasUnsolvedConflicts = _cached.Find(x => x.IsConflicted) != null;
@@ -415,8 +458,7 @@ namespace SourceGit.ViewModels
                 if (change.ConflictReason is Models.ConflictReason.BothDeleted or Models.ConflictReason.DeletedByThem or Models.ConflictReason.AddedByUs)
                 {
                     var fullpath = Path.Combine(_repo.FullPath, change.Path);
-                    if (File.Exists(fullpath))
-                        File.Delete(fullpath);
+                    Models.RepoFS.DeleteFile(fullpath);
 
                     needStage.Add(change.Path);
                 }
@@ -461,8 +503,7 @@ namespace SourceGit.ViewModels
                 if (change.ConflictReason is Models.ConflictReason.BothDeleted or Models.ConflictReason.DeletedByUs or Models.ConflictReason.AddedByThem)
                 {
                     var fullpath = Path.Combine(_repo.FullPath, change.Path);
-                    if (File.Exists(fullpath))
-                        File.Delete(fullpath);
+                    Models.RepoFS.DeleteFile(fullpath);
 
                     needStage.Add(change.Path);
                 }
@@ -509,8 +550,8 @@ namespace SourceGit.ViewModels
                 IsCommitting = true;
 
                 var mergeMsgFile = Path.Combine(_repo.GitDir, "MERGE_MSG");
-                if (File.Exists(mergeMsgFile) && !string.IsNullOrWhiteSpace(_commitMessage))
-                    await File.WriteAllTextAsync(mergeMsgFile, _commitMessage);
+                if (!string.IsNullOrWhiteSpace(_commitMessage) && Models.RepoFS.FileExists(mergeMsgFile))
+                    Models.RepoFS.WriteAllText(mergeMsgFile, _commitMessage);
 
                 var log = _repo.CreateLog($"Continue {_inProgressContext.Name}");
                 await _inProgressContext.ContinueAsync(log);
@@ -733,13 +774,22 @@ namespace SourceGit.ViewModels
         {
             var oldType = _inProgressContext != null ? _inProgressContext.GetType() : null;
 
-            if (File.Exists(Path.Combine(_repo.GitDir, "CHERRY_PICK_HEAD")))
+            var cherryPickHead = Path.Combine(_repo.GitDir, "CHERRY_PICK_HEAD");
+            var rebaseMerge = Path.Combine(_repo.GitDir, "rebase-merge");
+            var rebaseApply = Path.Combine(_repo.GitDir, "rebase-apply");
+            var revertHead = Path.Combine(_repo.GitDir, "REVERT_HEAD");
+            var mergeHead = Path.Combine(_repo.GitDir, "MERGE_HEAD");
+            var probe = _probe ?? Probe(_repo.GitDir);
+            _probe = null;
+            var exists = probe.Existing;
+
+            if (exists.Contains(cherryPickHead))
                 InProgressContext = new CherryPickInProgress(_repo);
-            else if (Directory.Exists(Path.Combine(_repo.GitDir, "rebase-merge")) || Directory.Exists(Path.Combine(_repo.GitDir, "rebase-apply")))
+            else if (exists.Contains(rebaseMerge) || exists.Contains(rebaseApply))
                 InProgressContext = new RebaseInProgress(_repo);
-            else if (File.Exists(Path.Combine(_repo.GitDir, "REVERT_HEAD")))
+            else if (exists.Contains(revertHead))
                 InProgressContext = new RevertInProgress(_repo);
-            else if (File.Exists(Path.Combine(_repo.GitDir, "MERGE_HEAD")))
+            else if (exists.Contains(mergeHead))
                 InProgressContext = new MergeInProgress(_repo);
             else
                 InProgressContext = null;
@@ -747,29 +797,22 @@ namespace SourceGit.ViewModels
             if (_inProgressContext != null && _inProgressContext.GetType() == oldType && !string.IsNullOrEmpty(_commitMessage))
                 return;
 
-            if (LoadCommitMessageFromFile(Path.Combine(_repo.GitDir, "MERGE_MSG")))
+            if (!string.IsNullOrEmpty(probe.MergeMsg))
+            {
+                CommitMessage = probe.MergeMsg;
                 return;
+            }
 
             if (_inProgressContext is not RebaseInProgress { } rebasing)
                 return;
 
-            if (LoadCommitMessageFromFile(Path.Combine(_repo.GitDir, "rebase-merge", "message")))
+            if (!string.IsNullOrEmpty(probe.RebaseMsg))
+            {
+                CommitMessage = probe.RebaseMsg;
                 return;
+            }
 
             CommitMessage = new Commands.QueryCommitFullMessage(_repo.FullPath, rebasing.StoppedAt.SHA).GetResult();
-        }
-
-        private bool LoadCommitMessageFromFile(string file)
-        {
-            if (!File.Exists(file))
-                return false;
-
-            var msg = File.ReadAllText(file).Trim();
-            if (string.IsNullOrEmpty(msg))
-                return false;
-
-            CommitMessage = msg;
-            return true;
         }
 
         private void SetDetail(Models.Change change, bool isUnstaged)
@@ -802,6 +845,7 @@ namespace SourceGit.ViewModels
         }
 
         private Repository _repo = null;
+        private InProgressProbe _probe = null;
         private bool _isLoadingData = false;
         private bool _isStaging = false;
         private bool _isUnstaging = false;

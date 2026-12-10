@@ -18,6 +18,7 @@ namespace SourceGit.Commands
                 var changes = await new QueryLocalChanges(repo).GetResultAsync().ConfigureAwait(false);
                 try
                 {
+                    var dirs = new List<string>();
                     foreach (var c in changes)
                     {
                         if (c.WorkTree == Models.ChangeState.Untracked ||
@@ -25,11 +26,11 @@ namespace SourceGit.Commands
                             c.Index == Models.ChangeState.Added ||
                             c.Index == Models.ChangeState.Renamed)
                         {
-                            var fullPath = Path.Combine(repo, c.Path);
-                            if (Directory.Exists(fullPath))
-                                Directory.Delete(fullPath, true);
+                            dirs.Add(Path.Combine(repo, c.Path));
                         }
                     }
+
+                    Models.RepoFS.DeleteDirectories(dirs);
                 }
                 catch (Exception e)
                 {
@@ -62,21 +63,16 @@ namespace SourceGit.Commands
 
             try
             {
+                var deletes = new List<string>();
                 foreach (var c in changes)
                 {
                     if (c.WorkTree == Models.ChangeState.Untracked || c.WorkTree == Models.ChangeState.Added)
-                    {
-                        var fullPath = Path.Combine(repo, c.Path);
-                        if (Directory.Exists(fullPath))
-                            Directory.Delete(fullPath, true);
-                        else
-                            File.Delete(fullPath);
-                    }
+                        deletes.Add(Path.Combine(repo, c.Path));
                     else
-                    {
                         restores.Add(c.Path);
-                    }
                 }
+
+                Models.RepoFS.DeletePaths(deletes);
             }
             catch (Exception e)
             {
