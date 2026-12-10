@@ -189,7 +189,10 @@ namespace SourceGit.Views
         private async void OnStageAllButtonClicked(object _, RoutedEventArgs e)
         {
             if (DataContext is ViewModels.WorkingCopy vm)
+            {
+                vm.ApplyPendingFilter();
                 await vm.StageChangesAsync(vm.VisibleUnstaged, null);
+            }
 
             e.Handled = true;
         }
@@ -209,7 +212,10 @@ namespace SourceGit.Views
         private async void OnUnstageAllButtonClicked(object _, RoutedEventArgs e)
         {
             if (DataContext is ViewModels.WorkingCopy vm)
+            {
+                vm.ApplyPendingFilter();
                 await vm.UnstageChangesAsync(vm.VisibleStaged, null);
+            }
 
             e.Handled = true;
         }
