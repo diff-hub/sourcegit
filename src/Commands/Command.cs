@@ -128,8 +128,9 @@ namespace SourceGit.Commands
             }
 
             var rs = new Result() { IsSuccess = true };
+            var stdErrTask = proc.StandardError.ReadToEndAsync();
             rs.StdOut = proc.StandardOutput.ReadToEnd();
-            rs.StdErr = proc.StandardError.ReadToEnd();
+            rs.StdErr = stdErrTask.GetAwaiter().GetResult();
             proc.WaitForExit();
 
             rs.IsSuccess = proc.ExitCode == 0;
@@ -157,8 +158,13 @@ namespace SourceGit.Commands
             var rs = new Result() { IsSuccess = true };
             try
             {
-                rs.StdOut = await proc.StandardOutput.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
-                rs.StdErr = await proc.StandardError.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
+                // Read both pipes concurrently so a full stderr pipe can not block the stdout reader.
+                // `Task.WhenAll` observes both tasks, so a cancelled read never surfaces as an unobserved exception.
+                var stdOutTask = proc.StandardOutput.ReadToEndAsync(CancellationToken);
+                var stdErrTask = proc.StandardError.ReadToEndAsync(CancellationToken);
+                await Task.WhenAll(stdOutTask, stdErrTask).ConfigureAwait(false);
+                rs.StdOut = stdOutTask.Result;
+                rs.StdErr = stdErrTask.Result;
                 await proc.WaitForExitAsync(CancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
