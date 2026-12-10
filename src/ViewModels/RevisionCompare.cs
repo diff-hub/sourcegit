@@ -91,7 +91,12 @@ namespace SourceGit.ViewModels
             set
             {
                 if (SetProperty(ref _searchFilter, value))
-                    RefreshVisible();
+                {
+                    if (string.IsNullOrEmpty(value))
+                        _searchFilterDebouncer.RunNow();
+                    else
+                        _searchFilterDebouncer.Run();
+                }
             }
         }
 
@@ -104,6 +109,7 @@ namespace SourceGit.ViewModels
         public RevisionCompare(Repository repo, Models.Commit startPoint, Models.Commit endPoint)
         {
             _repo = repo;
+            _searchFilterDebouncer = new Models.Debouncer(RefreshVisible);
             _startPoint = (object)startPoint ?? new Models.Null();
             _endPoint = (object)endPoint ?? new Models.Null();
             Refresh();
@@ -398,6 +404,7 @@ namespace SourceGit.ViewModels
         private List<Models.Change> _visibleChanges = null;
         private List<Models.Change> _selectedChanges = null;
         private string _searchFilter = string.Empty;
+        private readonly Models.Debouncer _searchFilterDebouncer = null;
         private DiffContext _diffContext = null;
     }
 }

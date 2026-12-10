@@ -89,7 +89,12 @@ namespace SourceGit.ViewModels
             set
             {
                 if (SetProperty(ref _searchFilter, value))
-                    RefreshVisibleChanges();
+                {
+                    if (string.IsNullOrEmpty(value))
+                        _searchFilterDebouncer.RunNow();
+                    else
+                        _searchFilterDebouncer.Run();
+                }
             }
         }
 
@@ -114,6 +119,7 @@ namespace SourceGit.ViewModels
         public Compare(Repository repo, object based, object to)
         {
             _repo = repo;
+            _searchFilterDebouncer = new Models.Debouncer(RefreshVisibleChanges);
             _canResetFiles = !repo.IsBare;
             _based = GetSHA(based);
             _to = GetSHA(to);
@@ -404,6 +410,7 @@ namespace SourceGit.ViewModels
         private List<Models.Commit> _leftOnlyCommits = [];
         private List<Models.Commit> _rightOnlyCommits = [];
         private string _searchFilter = string.Empty;
+        private readonly Models.Debouncer _searchFilterDebouncer = null;
         private DiffContext _diffContext = null;
     }
 }

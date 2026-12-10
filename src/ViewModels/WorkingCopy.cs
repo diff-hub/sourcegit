@@ -129,12 +129,10 @@ namespace SourceGit.ViewModels
             {
                 if (SetProperty(ref _filter, value))
                 {
-                    if (_isLoadingData)
-                        return;
-
-                    VisibleUnstaged = GetVisibleChanges(_unstaged);
-                    VisibleStaged = GetVisibleChanges(_staged);
-                    SelectedUnstaged = [];
+                    if (string.IsNullOrEmpty(value))
+                        _filterDebouncer.RunNow();
+                    else
+                        _filterDebouncer.Run();
                 }
             }
         }
@@ -230,6 +228,7 @@ namespace SourceGit.ViewModels
         public WorkingCopy(Repository repo)
         {
             _repo = repo;
+            _filterDebouncer = new Models.Debouncer(ApplyFilter);
         }
 
         /// <summary>
@@ -460,6 +459,11 @@ namespace SourceGit.ViewModels
             Filter = string.Empty;
         }
 
+        public void ApplyPendingFilter()
+        {
+            _filterDebouncer.Flush();
+        }
+
         public async Task UseTheirsAsync(List<Models.Change> changes)
         {
             using var lockWatcher = _repo.LockWatcher();
@@ -661,6 +665,7 @@ namespace SourceGit.ViewModels
                     return;
             }
 
+            _filterDebouncer.Flush();
             if (!string.IsNullOrEmpty(_filter) && _staged.Count > _visibleStaged.Count)
             {
                 var msg = App.Text("WorkingCopy.ConfirmCommitWithFilter", _staged.Count, _visibleStaged.Count, _staged.Count - _visibleStaged.Count);
@@ -719,6 +724,16 @@ namespace SourceGit.ViewModels
 
             _repo.MarkBranchesDirtyManually();
             IsCommitting = false;
+        }
+
+        private void ApplyFilter()
+        {
+            if (_isLoadingData)
+                return;
+
+            VisibleUnstaged = GetVisibleChanges(_unstaged);
+            VisibleStaged = GetVisibleChanges(_staged);
+            SelectedUnstaged = [];
         }
 
         private List<Models.Change> GetVisibleChanges(List<Models.Change> changes)
@@ -954,6 +969,7 @@ namespace SourceGit.ViewModels
         private List<Models.Change> _selectedStaged = [];
         private object _detailContext = null;
         private string _filter = string.Empty;
+        private readonly Models.Debouncer _filterDebouncer = null;
         private string _commitMessage = string.Empty;
 
         private bool _hasUnsolvedConflicts = false;
