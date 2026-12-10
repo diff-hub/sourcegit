@@ -87,6 +87,7 @@ namespace SourceGit.Models
             }
 
             _timer = new Timer(Tick, null, 100, 100);
+            _updateIgnored = 1;
 
             // Starts filesystem watchers in another thread to avoid UI blocking
             Task.Run(() =>
@@ -112,6 +113,7 @@ namespace SourceGit.Models
         {
             Interlocked.Exchange(ref _updateBranch, 0);
             Interlocked.Exchange(ref _updateWC, 0);
+            Interlocked.Exchange(ref _pendingWCSince, 0);
         }
 
         public void MarkTagUpdated()
@@ -122,6 +124,7 @@ namespace SourceGit.Models
         public void MarkWorkingCopyUpdated()
         {
             Interlocked.Exchange(ref _updateWC, 0);
+            Interlocked.Exchange(ref _pendingWCSince, 0);
         }
 
         public void MarkStashUpdated()
@@ -132,6 +135,16 @@ namespace SourceGit.Models
         public void MarkSubmodulesUpdated()
         {
             Interlocked.Exchange(ref _updateSubmodules, 0);
+        }
+
+        /// <summary>Paths (relative to the repository root) of the submodules from the last `RefreshSubmodules`.</summary>
+        public void SetSubmodules(IEnumerable<string> paths)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var path in paths)
+                set.Add(path.Replace('\\', '/').TrimEnd('/'));
+
+            _submodules = set;
         }
 
         public void Dispose()
@@ -238,7 +251,7 @@ namespace SourceGit.Models
 
                     if (name.Equals(".gitmodules", StringComparison.Ordinal))
                         Interlocked.Exchange(ref _updateSubmodules, DateTime.Now.AddSeconds(1).ToFileTime());
-                    Interlocked.Exchange(ref _updateWC, DateTime.Now.AddSeconds(1).ToFileTime());
+                    ScheduleWorkingCopyRefresh();
                     break;
                 case 'E':
                     var desired = DateTime.Now.AddSeconds(.5).ToFileTime();
@@ -289,6 +302,7 @@ namespace SourceGit.Models
             if (refreshWC)
             {
                 Interlocked.Exchange(ref _updateWC, -1);
+                Interlocked.Exchange(ref _pendingWCSince, 0);
                 _repo.RefreshWorkingCopyChanges();
             }
             else
@@ -297,9 +311,14 @@ namespace SourceGit.Models
                 if (oldUpdateWC > 0)
                 {
                     if (now > oldUpdateWC)
+                    {
+                        Interlocked.Exchange(ref _pendingWCSince, 0);
                         _repo.RefreshWorkingCopyChanges();
+                    }
                     else
+                    {
                         Interlocked.CompareExchange(ref _updateWC, oldUpdateWC, -1);
+                    }
                 }
             }
 
@@ -345,6 +364,81 @@ namespace SourceGit.Models
 
             if (refreshCommits)
                 _repo.RefreshCommits();
+
+            var oldUpdateIgnored = Interlocked.Exchange(ref _updateIgnored, -1);
+            if (oldUpdateIgnored > 0)
+            {
+                if (now > oldUpdateIgnored && Interlocked.CompareExchange(ref _ignoredQueryRunning, 1, 0) == 0)
+                    Task.Run(RefreshIgnoredPaths);
+                else
+                    Interlocked.CompareExchange(ref _updateIgnored, oldUpdateIgnored, -1);
+            }
+        }
+
+        private void RefreshIgnoredPaths()
+        {
+            try
+            {
+                // Results started before the last invalidation may be stale, so they are dropped.
+                var generation = Interlocked.Read(ref _ignoredGeneration);
+                var paths = _disposed ? null : new Commands.QueryIgnoredPaths(_root).GetResult();
+                if (generation == Interlocked.Read(ref _ignoredGeneration))
+                    _ignoredPaths = paths;
+            }
+            catch
+            {
+                _ignoredPaths = null;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _ignoredQueryRunning, 0);
+            }
+        }
+
+        /// <summary>
+        ///     Trailing debounce: every change pushes the refresh out by 1 s, but a refresh still runs at least every
+        ///     5 s while changes keep coming (long builds).
+        /// </summary>
+        private void ScheduleWorkingCopyRefresh()
+        {
+            var now = DateTime.Now.ToFileTime();
+            Interlocked.CompareExchange(ref _pendingWCSince, now, 0);
+            var since = Interlocked.Read(ref _pendingWCSince);
+            var desired = Math.Min(now + TimeSpan.TicksPerSecond, since + 5 * TimeSpan.TicksPerSecond);
+            Interlocked.Exchange(ref _updateWC, Math.Max(desired, 1));
+        }
+
+        /// <summary>Clears the ignored-path cache so nothing is dropped until it has been reloaded.</summary>
+        private void InvalidateIgnoredPaths()
+        {
+            Interlocked.Increment(ref _ignoredGeneration);
+            _ignoredPaths = null;
+
+            // Remote repositories do not filter events.
+            if (_host != null)
+                return;
+
+            Interlocked.Exchange(ref _updateIgnored, DateTime.Now.AddSeconds(.5).ToFileTime());
+        }
+
+        private static bool ContainsPathOrParent(HashSet<string> set, string name)
+        {
+            if (set == null || set.Count == 0)
+                return false;
+
+            if (set.Contains(name))
+                return true;
+
+            var idx = name.IndexOf('/');
+            while (idx > 0)
+            {
+                if (set.Contains(name.Substring(0, idx)))
+                    return true;
+
+                idx = name.IndexOf('/', idx + 1);
+            }
+
+            return false;
         }
 
         private void OnRepositoryChanged(object o, FileSystemEventArgs e)
@@ -359,7 +453,7 @@ namespace SourceGit.Models
             if (name.StartsWith(".git/", StringComparison.Ordinal))
                 HandleGitDirFileChanged(name.Substring(5));
             else
-                HandleWorkingCopyFileChanged(name, e.FullPath);
+                HandleWorkingCopyFileChanged(name);
         }
 
         /// <summary>
@@ -397,7 +491,7 @@ namespace SourceGit.Models
                 name.EndsWith("/.git", StringComparison.Ordinal))
                 return;
 
-            HandleWorkingCopyFileChanged(name, e.FullPath);
+            HandleWorkingCopyFileChanged(name);
         }
 
         private void HandleGitDirFileChanged(string name)
@@ -412,9 +506,8 @@ namespace SourceGit.Models
                 if (name.EndsWith("/HEAD", StringComparison.Ordinal) ||
                     name.EndsWith("/ORIG_HEAD", StringComparison.Ordinal))
                 {
-                    var desired = DateTime.Now.AddSeconds(1).ToFileTime();
-                    Interlocked.Exchange(ref _updateSubmodules, desired);
-                    Interlocked.Exchange(ref _updateWC, desired);
+                    Interlocked.Exchange(ref _updateSubmodules, DateTime.Now.AddSeconds(1).ToFileTime());
+                    ScheduleWorkingCopyRefresh();
                 }
             }
             else if (name.Equals("MERGE_HEAD", StringComparison.Ordinal) ||
@@ -452,44 +545,57 @@ namespace SourceGit.Models
                 Interlocked.Exchange(ref _updateTags, desired);
                 Interlocked.Exchange(ref _updateStashes, desired);
             }
+            else if (name.Equals("info/exclude", StringComparison.Ordinal))
+            {
+                InvalidateIgnoredPaths();
+                ScheduleWorkingCopyRefresh();
+            }
             else if (name.StartsWith("objects/", StringComparison.Ordinal) || name.Equals("index", StringComparison.Ordinal))
             {
-                Interlocked.Exchange(ref _updateWC, DateTime.Now.AddSeconds(1).ToFileTime());
+                // The index changes when files are (force-)added or removed, which can change what is ignored.
+                if (name.Equals("index", StringComparison.Ordinal) && _ignoredPaths != null)
+                    Interlocked.Exchange(ref _updateIgnored, DateTime.Now.AddSeconds(2).ToFileTime());
+
+                ScheduleWorkingCopyRefresh();
             }
         }
 
-        private void HandleWorkingCopyFileChanged(string name, string fullpath)
+        private void HandleWorkingCopyFileChanged(string name)
         {
             if (name.StartsWith(".vs/", StringComparison.Ordinal))
                 return;
 
             if (name.Equals(".gitmodules", StringComparison.Ordinal))
             {
-                var desired = DateTime.Now.AddSeconds(1).ToFileTime();
-                Interlocked.Exchange(ref _updateSubmodules, desired);
-                Interlocked.Exchange(ref _updateWC, desired);
+                Interlocked.Exchange(ref _updateSubmodules, DateTime.Now.AddSeconds(1).ToFileTime());
+                ScheduleWorkingCopyRefresh();
                 return;
             }
 
-            var dir = Directory.Exists(fullpath) ? fullpath : Path.GetDirectoryName(fullpath);
-            if (IsInSubmodule(dir))
+            // Git does not look inside ignored folders, so nothing below them (nested `.gitignore` files included) can
+            // change the status. Paths not known to be ignored are always kept.
+            var ignored = _ignoredPaths;
+            if (name.Equals(".gitignore", StringComparison.Ordinal) || name.EndsWith("/.gitignore", StringComparison.Ordinal))
+            {
+                // A `.gitignore` is read even when it matches a pattern itself, so only its folder decides.
+                var folder = name.Length > 10 ? name.Substring(0, name.Length - 11) : string.Empty;
+                if (folder.Length > 0 && ContainsPathOrParent(ignored, folder))
+                    return;
+
+                InvalidateIgnoredPaths();
+            }
+            else if (ContainsPathOrParent(ignored, name))
+            {
+                return;
+            }
+
+            if (ContainsPathOrParent(_submodules, name))
             {
                 Interlocked.Exchange(ref _updateSubmodules, DateTime.Now.AddSeconds(1).ToFileTime());
                 return;
             }
 
-            Interlocked.Exchange(ref _updateWC, DateTime.Now.AddSeconds(1).ToFileTime());
-        }
-
-        private bool IsInSubmodule(string folder)
-        {
-            if (string.IsNullOrEmpty(folder) || folder.Equals(_root, StringComparison.Ordinal))
-                return false;
-
-            if (File.Exists($"{folder}/.git"))
-                return true;
-
-            return IsInSubmodule(Path.GetDirectoryName(folder));
+            ScheduleWorkingCopyRefresh();
         }
 
         private Process _remoteProc;
@@ -497,6 +603,10 @@ namespace SourceGit.Models
         private volatile bool _remotePolling;
         private volatile bool _disposed;
         private long _pollTicks;
+        private volatile HashSet<string> _ignoredPaths;
+        private volatile HashSet<string> _submodules;
+        private int _ignoredQueryRunning;
+        private long _ignoredGeneration;
 
         private readonly IRepository _repo;
         private readonly string _root;
@@ -509,5 +619,7 @@ namespace SourceGit.Models
         private long _updateSubmodules;
         private long _updateStashes;
         private long _updateTags;
+        private long _updateIgnored;
+        private long _pendingWCSince;
     }
 }

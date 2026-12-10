@@ -1321,6 +1321,7 @@ namespace SourceGit.ViewModels
         {
             if (!MayHaveSubmodules())
             {
+                _watcher?.SetSubmodules([]);
                 if (_submodules.Count > 0)
                 {
                     Dispatcher.UIThread.Invoke(() =>
@@ -1336,6 +1337,7 @@ namespace SourceGit.ViewModels
             Task.Run(async () =>
             {
                 var submodules = await new Commands.QuerySubmodules(FullPath).GetResultAsync().ConfigureAwait(false);
+                _watcher?.SetSubmodules(submodules.ConvertAll(x => x.Path));
 
                 Dispatcher.UIThread.Invoke(() =>
                 {
