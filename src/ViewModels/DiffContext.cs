@@ -37,7 +37,7 @@ namespace SourceGit.ViewModels
                     Preferences.Instance.UseFullTextDiff = value;
                     OnPropertyChanged();
 
-                    if (Content is TextDiffContext ctx)
+                    if (Content is TextDiffContext or Models.LargeDiff)
                         LoadContent();
                 }
             }
@@ -95,6 +95,9 @@ namespace SourceGit.ViewModels
                 _fileModeChange = previous._fileModeChange;
                 _unifiedLines = previous._unifiedLines;
                 _info = previous._info;
+
+                if (previous._option.ToString().Equals(option.ToString(), StringComparison.Ordinal))
+                    _ignoreSizeLimit = previous._ignoreSizeLimit;
             }
 
             if (string.IsNullOrEmpty(_option.OrgPath) || _option.OrgPath == "/dev/null")
@@ -122,9 +125,15 @@ namespace SourceGit.ViewModels
             new Commands.DiffTool(_repo, _option).Open();
         }
 
+        public void ShowLargeDiff()
+        {
+            _ignoreSizeLimit = true;
+            LoadContent();
+        }
+
         public void CheckSettings()
         {
-            if (Content is TextDiffContext ctx)
+            if (Content is TextDiffContext or Models.LargeDiff)
             {
                 if ((ShowEntireFile && _info.UnifiedLines != _entireFileLine) ||
                     (!ShowEntireFile && _info.UnifiedLines == _entireFileLine) ||
@@ -133,10 +142,10 @@ namespace SourceGit.ViewModels
                     LoadContent();
                     return;
                 }
-
-                if (ctx.IsSideBySide() != UseSideBySide)
-                    Content = ctx.SwitchMode();
             }
+
+            if (Content is TextDiffContext ctx && ctx.IsSideBySide() != UseSideBySide)
+                Content = ctx.SwitchMode();
         }
 
         private void LoadContent()
@@ -152,19 +161,24 @@ namespace SourceGit.ViewModels
             {
                 var numLines = Preferences.Instance.UseFullTextDiff ? _entireFileLine : _unifiedLines;
                 var ignoreWhitespace = Preferences.Instance.IgnoreWhitespaceChangesInDiff;
+                var ignoreSizeLimit = _ignoreSizeLimit;
 
-                var latest = await new Commands.Diff(_repo, _option, numLines, ignoreWhitespace)
+                var latest = await new Commands.Diff(_repo, _option, numLines, ignoreWhitespace, ignoreSizeLimit)
                     .ReadAsync()
                     .ConfigureAwait(false);
 
-                var info = new Info(_option, numLines, ignoreWhitespace, latest);
+                var info = new Info(_option, numLines, ignoreWhitespace, ignoreSizeLimit, latest);
                 if (_info != null && info.IsSame(_info))
                     return;
 
                 _info = info;
 
                 object rs = null;
-                if (latest.TextDiff != null)
+                if (latest.LargeDiff != null)
+                {
+                    rs = latest.LargeDiff;
+                }
+                else if (latest.TextDiff != null)
                 {
                     var count = latest.TextDiff.Lines.Count;
                     var isSubmodule = false;
@@ -319,14 +333,16 @@ namespace SourceGit.ViewModels
             public string Argument { get; }
             public int UnifiedLines { get; }
             public bool IgnoreWhitespace { get; }
+            public bool IgnoreSizeLimit { get; }
             public string OldHash { get; }
             public string NewHash { get; }
 
-            public Info(Models.DiffOption option, int unifiedLines, bool ignoreWhitespace, Models.DiffResult result)
+            public Info(Models.DiffOption option, int unifiedLines, bool ignoreWhitespace, bool ignoreSizeLimit, Models.DiffResult result)
             {
                 Argument = option.ToString();
                 UnifiedLines = unifiedLines;
                 IgnoreWhitespace = ignoreWhitespace;
+                IgnoreSizeLimit = ignoreSizeLimit;
                 OldHash = result.OldHash;
                 NewHash = result.NewHash;
             }
@@ -336,6 +352,7 @@ namespace SourceGit.ViewModels
                 return Argument.Equals(other.Argument, StringComparison.Ordinal) &&
                     UnifiedLines == other.UnifiedLines &&
                     IgnoreWhitespace == other.IgnoreWhitespace &&
+                    IgnoreSizeLimit == other.IgnoreSizeLimit &&
                     OldHash.Equals(other.OldHash, StringComparison.Ordinal) &&
                     NewHash.Equals(other.NewHash, StringComparison.Ordinal);
             }
@@ -347,6 +364,7 @@ namespace SourceGit.ViewModels
         private string _fileModeChange = string.Empty;
         private int _unifiedLines = 4;
         private bool _isTextDiff = false;
+        private bool _ignoreSizeLimit = false;
         private object _content = null;
         private Info _info = null;
     }
