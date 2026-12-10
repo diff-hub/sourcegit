@@ -77,7 +77,16 @@ namespace SourceGit.Models
         public List<Link> Links { get; } = [];
         public List<Dot> Dots { get; } = [];
 
-        public static CommitGraph Generate(List<Commit> commits, bool recalculateMergeState, bool firstParentOnlyEnabled, CommitGraphHighlighting highlighting, HashSet<string> highlightExtraCommits)
+        /// <summary>
+        ///     Builds the graph for the given commits.
+        /// </summary>
+        /// <remarks>
+        ///     By default this also writes IsMerged (when recalculateMergeState is set), IsHighlightedInGraph,
+        ///     Color and LeftMargin back to the commits. When highlightedInGraph is given, the commits are not
+        ///     modified at all and the highlight flag of each commit is written to that array instead, so the
+        ///     graph can be rebuilt off the UI thread for commits that are already shown.
+        /// </remarks>
+        public static CommitGraph Generate(List<Commit> commits, bool recalculateMergeState, bool firstParentOnlyEnabled, CommitGraphHighlighting highlighting, HashSet<string> highlightExtraCommits, bool[] highlightedInGraph = null)
         {
             const double unitWidth = 12;
             const double halfWidth = 6;
@@ -90,13 +99,16 @@ namespace SourceGit.Models
             var offsetY = -halfHeight;
             var colorPicker = new ColorPicker();
             var merged = new HashSet<string>();
+            var readOnly = highlightedInGraph != null;
+            var row = -1;
 
             foreach (var commit in commits)
             {
                 PathHelper major = null;
+                row++;
 
                 // Update merge state of this commit.
-                if (recalculateMergeState)
+                if (recalculateMergeState && !readOnly)
                 {
                     if (commit.IsMerged)
                     {
@@ -198,7 +210,10 @@ namespace SourceGit.Models
                         }
                     }
                 }
-                commit.IsHighlightedInGraph = isHighlighted;
+                if (readOnly)
+                    highlightedInGraph[row] = isHighlighted;
+                else
+                    commit.IsHighlightedInGraph = isHighlighted;
 
                 // If no path found, create new curve for branch head
                 // Otherwise, create new curve for new merged commit
@@ -269,8 +284,11 @@ namespace SourceGit.Models
                 }
 
                 // Margins & colors (used by Views.Histories).
-                commit.Color = dotColor;
-                commit.LeftMargin = Math.Max(offsetX, maxOffsetOld) + halfWidth + 2;
+                if (!readOnly)
+                {
+                    commit.Color = dotColor;
+                    commit.LeftMargin = Math.Max(offsetX, maxOffsetOld) + halfWidth + 2;
+                }
             }
 
             // Deal with curves haven't ended yet.

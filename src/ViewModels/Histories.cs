@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Avalonia.Collections;
@@ -60,12 +61,6 @@ namespace SourceGit.ViewModels
         public List<Models.Commit> Commits
         {
             get => _commits;
-            set
-            {
-                GenerateGraph(value, true);
-                if (SetProperty(ref _commits, value))
-                    PostCommitsChanged();
-            }
         }
 
         public Models.CommitGraph Graph
@@ -82,7 +77,7 @@ namespace SourceGit.ViewModels
                 if (_repo.UIStates.GraphHighlighting != value)
                 {
                     _repo.UIStates.GraphHighlighting = value;
-                    GenerateGraph(_commits);
+                    GenerateGraph();
                 }
             }
         }
@@ -407,6 +402,41 @@ namespace SourceGit.ViewModels
             DetailContext = new RevisionCompare(_repo, commit, null);
         }
 
+        /// <summary>
+        ///     Collects the commits that start highlighted paths for the given mode (UI thread only).
+        /// </summary>
+        public HashSet<string> CollectGraphExtraHeads(Models.CommitGraphHighlighting highlighting)
+        {
+            var extraHeads = new HashSet<string>();
+            if (highlighting >= Models.CommitGraphHighlighting.SelectedCommitsOnly)
+            {
+                foreach (var c in _selectedCommits)
+                    extraHeads.Add(c.SHA);
+            }
+
+            return extraHeads;
+        }
+
+        /// <summary>
+        ///     Publishes a new commit list together with the graph that was built for it in the background
+        ///     (UI thread only). The graph must have been generated with the given highlighting mode.
+        /// </summary>
+        public void SetCommits(List<Models.Commit> commits, Models.CommitGraph graph, Models.CommitGraphHighlighting highlighting)
+        {
+            // Any pending rebuild refers to the previous list.
+            Interlocked.Increment(ref _graphVersion);
+
+            Graph = graph;
+            if (SetProperty(ref _commits, commits, nameof(Commits)))
+                PostCommitsChanged();
+
+            // The graph was built from settings captured before `git log` ran. If the user changed the
+            // highlighting mode (or the selection, in selection modes) meanwhile, rebuild with current state.
+            var current = _repo.UIStates.GraphHighlighting;
+            if (current != highlighting || current >= Models.CommitGraphHighlighting.SelectedCommitsOnly)
+                GenerateGraph();
+        }
+
         private void PostCommitsChanged()
         {
             if (_selectedCommits.Count == 0)
@@ -474,22 +504,42 @@ namespace SourceGit.ViewModels
             }
 
             if (_repo.UIStates.GraphHighlighting >= Models.CommitGraphHighlighting.SelectedCommitsOnly)
-                GenerateGraph(_commits);
+                GenerateGraph();
         }
 
-        private void GenerateGraph(List<Models.Commit> commits, bool commitsChanged = false)
+        /// <summary>
+        ///     Rebuilds the graph of the current commit list in the background (UI thread only). Requests are
+        ///     debounced, and a result is dropped if a newer request or a new commit list arrived meanwhile.
+        ///     The commits are not touched off the UI thread; their highlight flags are applied with the graph.
+        /// </summary>
+        private void GenerateGraph()
         {
+            var version = Interlocked.Increment(ref _graphVersion);
+            var commits = _commits;
             var firstParentOnly = _repo.UIStates.HistoryShowFlags.HasFlag(Models.HistoryShowFlags.FirstParentOnly);
             var highlighting = _repo.UIStates.GraphHighlighting;
-            var extraHeads = new HashSet<string>();
+            var extraHeads = CollectGraphExtraHeads(highlighting);
 
-            if (highlighting >= Models.CommitGraphHighlighting.SelectedCommitsOnly)
+            Task.Run(async () =>
             {
-                foreach (var c in _selectedCommits)
-                    extraHeads.Add(c.SHA);
-            }
+                await Task.Delay(50).ConfigureAwait(false);
+                if (Volatile.Read(ref _graphVersion) != version)
+                    return;
 
-            Graph = Models.CommitGraph.Generate(commits, commitsChanged, firstParentOnly, highlighting, extraHeads);
+                var highlighted = new bool[commits.Count];
+                var graph = Models.CommitGraph.Generate(commits, false, firstParentOnly, highlighting, extraHeads, highlighted);
+
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_graphVersion != version)
+                        return;
+
+                    for (var i = 0; i < commits.Count; i++)
+                        commits[i].IsHighlightedInGraph = highlighted[i];
+
+                    Graph = graph;
+                });
+            });
         }
 
         private Repository _repo = null;
@@ -497,6 +547,7 @@ namespace SourceGit.ViewModels
         private bool _isLoading = true;
         private List<Models.Commit> _commits = [];
         private Models.CommitGraph _graph = null;
+        private int _graphVersion = 0;
         private List<Models.Commit> _selectedCommits = [];
         private Models.Bisect _bisect = null;
         private object _detailContext = new Models.Null();
