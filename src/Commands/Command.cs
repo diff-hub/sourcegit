@@ -32,7 +32,7 @@ namespace SourceGit.Commands
         public string SSHKey { get; set; } = string.Empty;
         public string Args { get; set; } = string.Empty;
 
-        // Only used in `ExecAsync` mode.
+        // Used by `ExecAsync`, `ReadToEndAsync` and readonly query commands. Cancelling it kills the git process.
         public CancellationToken CancellationToken { get; set; } = CancellationToken.None;
         public bool RaiseError { get; set; } = true;
         public Models.ICommandLog Log { get; set; } = null;
@@ -152,15 +152,46 @@ namespace SourceGit.Commands
                 return Result.Failed(e.Message);
             }
 
+            using var killOnCancel = KillOnCancel(proc);
+
             var rs = new Result() { IsSuccess = true };
-            rs.StdOut = await proc.StandardOutput.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
-            rs.StdErr = await proc.StandardError.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
-            await proc.WaitForExitAsync(CancellationToken).ConfigureAwait(false);
+            try
+            {
+                rs.StdOut = await proc.StandardOutput.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
+                rs.StdErr = await proc.StandardError.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
+                await proc.WaitForExitAsync(CancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
+            {
+                return Result.Failed("Cancelled");
+            }
 
             rs.IsSuccess = proc.ExitCode == 0;
             if (proc.ExitCode == 255)
                 Models.RemoteRepo.HostOf(WorkingDirectory)?.ReportPossibleFailure();
             return rs;
+        }
+
+        /// <summary>
+        ///     Kills the started process (and its children, e.g. `ssh` for remote repositories) when `CancellationToken`
+        ///     is cancelled. Dispose the returned registration before the process. Only use it in readonly commands.
+        /// </summary>
+        protected CancellationTokenRegistration KillOnCancel(Process proc)
+        {
+            if (!CancellationToken.CanBeCanceled)
+                return default;
+
+            return CancellationToken.Register(() =>
+            {
+                try
+                {
+                    proc.Kill(true);
+                }
+                catch
+                {
+                    // The process may have exited already.
+                }
+            });
         }
 
         protected ProcessStartInfo CreateGitStartInfo(bool redirect)

@@ -1199,8 +1199,11 @@ namespace SourceGit.ViewModels
 
             Task.Run(async () =>
             {
-                var branches = await new Commands.QueryBranches(FullPath).GetResultAsync().ConfigureAwait(false);
-                var remotes = await new Commands.QueryRemotes(FullPath).GetResultAsync().ConfigureAwait(false);
+                var branches = await new Commands.QueryBranches(FullPath) { CancellationToken = token }.GetResultAsync().ConfigureAwait(false);
+                var remotes = await new Commands.QueryRemotes(FullPath) { CancellationToken = token }.GetResultAsync().ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                    return;
+
                 var builder = BuildBranchTree(branches, remotes);
 
                 Dispatcher.UIThread.Invoke(() =>
@@ -1251,7 +1254,10 @@ namespace SourceGit.ViewModels
 
             Task.Run(async () =>
             {
-                var tags = await new Commands.QueryTags(FullPath).GetResultAsync().ConfigureAwait(false);
+                var tags = await new Commands.QueryTags(FullPath) { CancellationToken = token }.GetResultAsync().ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                    return;
+
                 Dispatcher.UIThread.Invoke(() =>
                 {
                     if (token.IsCancellationRequested)
@@ -1283,7 +1289,7 @@ namespace SourceGit.ViewModels
 
                 if (_uiStates.FocusOnCurrentBranch)
                 {
-                    var upstream = await new Commands.QueryUpstreamOfCurrentBranch(FullPath)
+                    var upstream = await new Commands.QueryUpstreamOfCurrentBranch(FullPath) { CancellationToken = token }
                         .GetResultAsync()
                         .ConfigureAwait(false);
                     builder.Append(_uiStates.BuildHistoryParams_FocusOnCurrentBranchMode(upstream));
@@ -1293,9 +1299,11 @@ namespace SourceGit.ViewModels
                     builder.Append(_uiStates.BuildHistoryParams_NormalMode(GitDir));
                 }
 
-                var commits = await new Commands.QueryCommits(FullPath, builder.ToString())
+                var commits = await new Commands.QueryCommits(FullPath, builder.ToString()) { CancellationToken = token }
                     .GetResultAsync()
                     .ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                    return;
 
                 Dispatcher.UIThread.Invoke(() =>
                 {
@@ -1387,9 +1395,11 @@ namespace SourceGit.ViewModels
 
             Task.Run(async () =>
             {
-                var changes = await new Commands.QueryLocalChanges(FullPath, _uiStates.IncludeUntrackedInLocalChanges, noOptionalLocks)
+                var changes = await new Commands.QueryLocalChanges(FullPath, _uiStates.IncludeUntrackedInLocalChanges, noOptionalLocks) { CancellationToken = token }
                     .GetResultAsync()
                     .ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                    return;
 
                 changes.Sort((l, r) => Models.NumericSort.Compare(l.Path, r.Path));
                 var probe = WorkingCopy.Probe(GitDir);
@@ -1420,7 +1430,10 @@ namespace SourceGit.ViewModels
 
             Task.Run(async () =>
             {
-                var stashes = await new Commands.QueryStashes(FullPath).GetResultAsync().ConfigureAwait(false);
+                var stashes = await new Commands.QueryStashes(FullPath) { CancellationToken = token }.GetResultAsync().ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                    return;
+
                 Dispatcher.UIThread.Invoke(() =>
                 {
                     if (token.IsCancellationRequested)
