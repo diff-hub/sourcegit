@@ -161,11 +161,10 @@ namespace SourceGit.ViewModels
             {
                 if (SetProperty(ref _filter, value))
                 {
-                    var builder = BuildBranchTree(_branches, _remotes);
-                    LocalBranchTrees = builder.Locals;
-                    RemoteBranchTrees = builder.Remotes;
-                    VisibleTags = BuildVisibleTags();
-                    VisibleSubmodules = BuildVisibleSubmodules();
+                    if (string.IsNullOrEmpty(value))
+                        _filterDebouncer.RunNow();
+                    else
+                        _filterDebouncer.Run();
                 }
             }
         }
@@ -462,6 +461,7 @@ namespace SourceGit.ViewModels
             FullPath = path.Replace('\\', '/').TrimEnd('/');
             GitDir = gitDir.Replace('\\', '/').TrimEnd('/');
             RemoteHost = Models.RemoteRepo.HostOf(FullPath);
+            _filterDebouncer = new Models.Debouncer(ApplyFilter);
 
             var commonDirFile = Path.Combine(GitDir, "commondir");
             var isWorktree = GitDir.IndexOf("/worktrees/", StringComparison.Ordinal) > 0 &&
@@ -550,6 +550,7 @@ namespace SourceGit.ViewModels
             if (_cancellationRefreshStashes is { IsCancellationRequested: false })
                 _cancellationRefreshStashes.Cancel();
 
+            _filterDebouncer.Cancel();
             _watcher?.Dispose();
             _autoFetchTimer.Dispose();
         }
@@ -1767,6 +1768,15 @@ namespace SourceGit.ViewModels
             return null;
         }
 
+        private void ApplyFilter()
+        {
+            var builder = BuildBranchTree(_branches, _remotes);
+            LocalBranchTrees = builder.Locals;
+            RemoteBranchTrees = builder.Remotes;
+            VisibleTags = BuildVisibleTags();
+            VisibleSubmodules = BuildVisibleSubmodules();
+        }
+
         private BranchTreeNode.Builder BuildBranchTree(List<Models.Branch> branches, List<Models.Remote> remotes)
         {
             var builder = new BranchTreeNode.Builder(_uiStates.LocalBranchSortMode, _uiStates.RemoteBranchSortMode);
@@ -2076,6 +2086,7 @@ namespace SourceGit.ViewModels
         private SearchCommitContext _searchCommitContext = null;
 
         private string _filter = string.Empty;
+        private readonly Models.Debouncer _filterDebouncer = null;
         private List<Models.Remote> _remotes = [];
         private List<Models.Branch> _branches = [];
         private Models.Branch _currentBranch = null;

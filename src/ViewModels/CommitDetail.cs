@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -123,7 +123,13 @@ namespace SourceGit.ViewModels
             set
             {
                 if (SetProperty(ref _searchChangeFilter, value))
-                    RefreshVisibleChanges();
+                {
+                    // Apply at once when clearing, or when there is nothing to filter yet (e.g. set before loading).
+                    if (string.IsNullOrEmpty(value) || _changes.Count == 0)
+                        _searchChangeFilterDebouncer.RunNow();
+                    else
+                        _searchChangeFilterDebouncer.Run();
+                }
             }
         }
 
@@ -171,6 +177,7 @@ namespace SourceGit.ViewModels
         {
             _repo = repo;
             _sharedData = sharedData ?? new CommitDetailSharedData();
+            _searchChangeFilterDebouncer = new Models.Debouncer(RefreshVisibleChanges);
             WebLinks = Models.CommitLink.Get(repo.Remotes);
         }
 
@@ -768,6 +775,7 @@ namespace SourceGit.ViewModels
         private List<Models.Change> _visibleChanges = [];
         private List<Models.Change> _selectedChanges = null;
         private string _searchChangeFilter = string.Empty;
+        private readonly Models.Debouncer _searchChangeFilterDebouncer = null;
         private DiffContext _diffContext = null;
         private string _viewRevisionFilePath = string.Empty;
         private object _viewRevisionFileContent = null;
