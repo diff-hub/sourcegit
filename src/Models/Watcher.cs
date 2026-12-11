@@ -453,7 +453,7 @@ namespace SourceGit.Models
             if (name.StartsWith(".git/", StringComparison.Ordinal))
                 HandleGitDirFileChanged(name.Substring(5));
             else
-                HandleWorkingCopyFileChanged(name);
+                HandleWorkingCopyFileChanged(name, e);
         }
 
         /// <summary>
@@ -491,7 +491,7 @@ namespace SourceGit.Models
                 name.EndsWith("/.git", StringComparison.Ordinal))
                 return;
 
-            HandleWorkingCopyFileChanged(name);
+            HandleWorkingCopyFileChanged(name, e);
         }
 
         private void HandleGitDirFileChanged(string name)
@@ -560,7 +560,7 @@ namespace SourceGit.Models
             }
         }
 
-        private void HandleWorkingCopyFileChanged(string name)
+        private void HandleWorkingCopyFileChanged(string name, FileSystemEventArgs e)
         {
             if (name.StartsWith(".vs/", StringComparison.Ordinal))
                 return;
@@ -594,6 +594,12 @@ namespace SourceGit.Models
                 Interlocked.Exchange(ref _updateSubmodules, DateTime.Now.AddSeconds(1).ToFileTime());
                 return;
             }
+
+            // A new folder may be ignored (e.g. `build/` recreated after a clean). The ignored-path cache only knows
+            // folders that existed when it was loaded, so reload it once; the rest of the build is then skipped.
+            if (e.ChangeType is WatcherChangeTypes.Created or WatcherChangeTypes.Renamed && _host == null && Directory.Exists(e.FullPath) &&
+                Interlocked.Read(ref _updateIgnored) <= 0)
+                Interlocked.Exchange(ref _updateIgnored, DateTime.Now.AddSeconds(1).ToFileTime());
 
             ScheduleWorkingCopyRefresh();
         }
