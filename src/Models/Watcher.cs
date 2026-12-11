@@ -33,7 +33,7 @@ namespace SourceGit.Models
 
             if (RemoteRepo.IsRemote(fullpath))
             {
-                _timer = new Timer(Tick, null, 100, 100);
+                _timer = new Timer(Tick, null, Timeout.Infinite, Timeout.Infinite);
                 StartRemote(fullpath, gitDir);
                 return;
             }
@@ -86,8 +86,11 @@ namespace SourceGit.Models
                 _watchers.Add(git);
             }
 
-            _timer = new Timer(Tick, null, 100, 100);
+            _timer = new Timer(Tick, null, Timeout.Infinite, Timeout.Infinite);
+
+            // Load the ignored-path cache once; the timer is idle until something is pending.
             _updateIgnored = 1;
+            Wake();
 
             // Starts filesystem watchers in another thread to avoid UI blocking
             Task.Run(() =>
@@ -107,6 +110,21 @@ namespace SourceGit.Models
         public IDisposable Lock()
         {
             return new LockContext(this);
+        }
+
+        /// <summary>
+        ///     Whether the repository is visible (active tab, window not minimized). While inactive, branch, tag,
+        ///     stash, submodule and commit refreshes are deferred until it becomes active again, and working copy
+        ///     changes are refreshed at a slower cadence so the tab badge stays current.
+        /// </summary>
+        public void SetActive(bool active)
+        {
+            if (_isActive == active)
+                return;
+
+            _isActive = active;
+            if (active)
+                Wake();
         }
 
         public void MarkBranchUpdated()
@@ -191,6 +209,9 @@ namespace SourceGit.Models
                     if (!_host.IsOnline || !_host.IsAgentReady)
                     {
                         _remotePolling = _host.IsOnline;
+                        if (_remotePolling)
+                            Wake();
+
                         await Task.Delay(2000).ConfigureAwait(false);
                         continue;
                     }
@@ -225,6 +246,9 @@ namespace SourceGit.Models
                     // Session ended: either the connection dropped (host heartbeat will notice) or the agent failed.
                     _host.ReportPossibleFailure();
                     _remotePolling = _host.IsOnline;
+                    if (_remotePolling)
+                        Wake();
+
                     await Task.Delay(backoff).ConfigureAwait(false);
                     backoff = TimeSpan.FromSeconds(Math.Min(30, backoff.TotalSeconds * 2));
                 }
@@ -260,13 +284,32 @@ namespace SourceGit.Models
                     Interlocked.Exchange(ref _updateStashes, desired);
                     break;
             }
+
+            Wake();
         }
 
         private void Tick(object sender)
         {
-            if (Interlocked.Read(ref _lockCount) > 0)
+            // Never run two ticks at once (a slow tick may overlap the next period); the skipped one is harmless.
+            if (Interlocked.Exchange(ref _ticking, 1) == 1)
                 return;
 
+            try
+            {
+                if (_disposed || Interlocked.Read(ref _lockCount) > 0)
+                    return;
+
+                DoTick();
+                StopTimerIfIdle();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _ticking, 0);
+            }
+        }
+
+        private void DoTick()
+        {
             if (_remotePolling && _host is { IsOnline: true })
             {
                 _pollTicks++;
@@ -277,25 +320,31 @@ namespace SourceGit.Models
             }
 
             var now = DateTime.Now.ToFileTime();
+            var active = _isActive;
             var refreshCommits = false;
             var refreshSubmodules = false;
             var refreshWC = false;
 
-            var oldUpdateBranch = Interlocked.Exchange(ref _updateBranch, -1);
-            if (oldUpdateBranch > 0)
+            // Inactive repositories leave the pending flags untouched until `SetActive(true)` wakes the timer,
+            // then everything that is due is refreshed in a single tick (with only one `RefreshCommits`).
+            if (active)
             {
-                if (now > oldUpdateBranch)
+                var oldUpdateBranch = Interlocked.Exchange(ref _updateBranch, -1);
+                if (oldUpdateBranch > 0)
                 {
-                    refreshCommits = true;
-                    refreshSubmodules = _repo.MayHaveSubmodules();
-                    refreshWC = true;
+                    if (now > oldUpdateBranch)
+                    {
+                        refreshCommits = true;
+                        refreshSubmodules = _repo.MayHaveSubmodules();
+                        refreshWC = true;
 
-                    _repo.RefreshBranches();
-                    _repo.RefreshWorktrees();
-                }
-                else
-                {
-                    Interlocked.CompareExchange(ref _updateBranch, oldUpdateBranch, -1);
+                        _repo.RefreshBranches();
+                        _repo.RefreshWorktrees();
+                    }
+                    else
+                    {
+                        Interlocked.CompareExchange(ref _updateBranch, oldUpdateBranch, -1);
+                    }
                 }
             }
 
@@ -303,6 +352,7 @@ namespace SourceGit.Models
             {
                 Interlocked.Exchange(ref _updateWC, -1);
                 Interlocked.Exchange(ref _pendingWCSince, 0);
+                _lastWCRefreshTime = now;
                 _repo.RefreshWorkingCopyChanges();
             }
             else
@@ -310,9 +360,10 @@ namespace SourceGit.Models
                 var oldUpdateWC = Interlocked.Exchange(ref _updateWC, -1);
                 if (oldUpdateWC > 0)
                 {
-                    if (now > oldUpdateWC)
+                    if (now > oldUpdateWC && (active || now > _lastWCRefreshTime + BackgroundWCRefreshInterval))
                     {
                         Interlocked.Exchange(ref _pendingWCSince, 0);
+                        _lastWCRefreshTime = now;
                         _repo.RefreshWorkingCopyChanges();
                     }
                     else
@@ -321,6 +372,20 @@ namespace SourceGit.Models
                     }
                 }
             }
+
+            // The ignored-path cache is also reloaded in inactive repositories: it is what keeps their build
+            // output from scheduling working copy refreshes.
+            var oldUpdateIgnored = Interlocked.Exchange(ref _updateIgnored, -1);
+            if (oldUpdateIgnored > 0)
+            {
+                if (now > oldUpdateIgnored && Interlocked.CompareExchange(ref _ignoredQueryRunning, 1, 0) == 0)
+                    Task.Run(RefreshIgnoredPaths);
+                else
+                    Interlocked.CompareExchange(ref _updateIgnored, oldUpdateIgnored, -1);
+            }
+
+            if (!active)
+                return;
 
             if (refreshSubmodules)
             {
@@ -364,15 +429,6 @@ namespace SourceGit.Models
 
             if (refreshCommits)
                 _repo.RefreshCommits();
-
-            var oldUpdateIgnored = Interlocked.Exchange(ref _updateIgnored, -1);
-            if (oldUpdateIgnored > 0)
-            {
-                if (now > oldUpdateIgnored && Interlocked.CompareExchange(ref _ignoredQueryRunning, 1, 0) == 0)
-                    Task.Run(RefreshIgnoredPaths);
-                else
-                    Interlocked.CompareExchange(ref _updateIgnored, oldUpdateIgnored, -1);
-            }
         }
 
         private void RefreshIgnoredPaths()
@@ -441,6 +497,65 @@ namespace SourceGit.Models
             return false;
         }
 
+        /// <summary>
+        ///     Arms the 100 ms timer if it is not running. Must be called after setting a pending flag.
+        /// </summary>
+        private void Wake()
+        {
+            if (Interlocked.Exchange(ref _timerArmed, 1) == 1)
+                return;
+
+            ChangeTimer(100);
+        }
+
+        /// <summary>
+        ///     Stops the timer when nothing is pending, so idle repositories do not wake the CPU. The timer is
+        ///     disarmed before the final check, so a flag set concurrently is either seen here or its `Wake` re-arms.
+        /// </summary>
+        private void StopTimerIfIdle()
+        {
+            if (HasPendingWork())
+                return;
+
+            ChangeTimer(Timeout.Infinite);
+            Interlocked.Exchange(ref _timerArmed, 0);
+
+            if (HasPendingWork())
+                Wake();
+        }
+
+        private bool HasPendingWork()
+        {
+            if (_remotePolling && _host is { IsOnline: true })
+                return true;
+
+            if (Interlocked.Read(ref _updateWC) > 0)
+                return true;
+
+            if (Interlocked.Read(ref _updateIgnored) > 0)
+                return true;
+
+            if (!_isActive)
+                return false;
+
+            return Interlocked.Read(ref _updateBranch) > 0 ||
+                Interlocked.Read(ref _updateTags) > 0 ||
+                Interlocked.Read(ref _updateStashes) > 0 ||
+                Interlocked.Read(ref _updateSubmodules) > 0;
+        }
+
+        private void ChangeTimer(int period)
+        {
+            try
+            {
+                _timer?.Change(period, period);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Disposed concurrently.
+            }
+        }
+
         private void OnRepositoryChanged(object o, FileSystemEventArgs e)
         {
             if (string.IsNullOrEmpty(e.Name) || e.Name.Equals(".git", StringComparison.Ordinal))
@@ -454,6 +569,8 @@ namespace SourceGit.Models
                 HandleGitDirFileChanged(name.Substring(5));
             else
                 HandleWorkingCopyFileChanged(name, e);
+
+            Wake();
         }
 
         /// <summary>
@@ -469,6 +586,8 @@ namespace SourceGit.Models
             Interlocked.Exchange(ref _updateWC, desired);
             if (_repo.MayHaveSubmodules())
                 Interlocked.Exchange(ref _updateSubmodules, desired);
+
+            Wake();
         }
 
         private void OnGitDirChanged(object o, FileSystemEventArgs e)
@@ -478,6 +597,7 @@ namespace SourceGit.Models
 
             var name = e.Name.Replace('\\', '/').TrimEnd('/');
             HandleGitDirFileChanged(name);
+            Wake();
         }
 
         private void OnWorkingCopyChanged(object o, FileSystemEventArgs e)
@@ -492,6 +612,7 @@ namespace SourceGit.Models
                 return;
 
             HandleWorkingCopyFileChanged(name, e);
+            Wake();
         }
 
         private void HandleGitDirFileChanged(string name)
@@ -604,6 +725,8 @@ namespace SourceGit.Models
             ScheduleWorkingCopyRefresh();
         }
 
+        private const long BackgroundWCRefreshInterval = 5 * TimeSpan.TicksPerSecond;
+
         private Process _remoteProc;
         private RemoteHost _host;
         private volatile bool _remotePolling;
@@ -613,6 +736,10 @@ namespace SourceGit.Models
         private volatile HashSet<string> _submodules;
         private int _ignoredQueryRunning;
         private long _ignoredGeneration;
+        private volatile bool _isActive = true;
+        private long _lastWCRefreshTime;
+        private int _timerArmed;
+        private int _ticking;
 
         private readonly IRepository _repo;
         private readonly string _root;
