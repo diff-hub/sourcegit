@@ -1321,9 +1321,6 @@ namespace SourceGit.ViewModels
                 if (token.IsCancellationRequested)
                     return;
 
-                if (token.IsCancellationRequested)
-                    return;
-
                 // Build the graph here, before the list is published: Generate also updates the commits.
                 var firstParentOnly = _uiStates.HistoryShowFlags.HasFlag(Models.HistoryShowFlags.FirstParentOnly);
                 var graph = Models.CommitGraph.Generate(commits, true, firstParentOnly, graphHighlighting, graphExtraHeads);
