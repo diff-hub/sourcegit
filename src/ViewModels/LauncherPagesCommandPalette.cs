@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 namespace SourceGit.ViewModels
 {
@@ -57,6 +58,7 @@ namespace SourceGit.ViewModels
                     _opened.Add(page.Node.Id);
             }
 
+            CollectWorkspaceOnlyRepositories();
             UpdateVisible();
         }
 
@@ -85,6 +87,11 @@ namespace SourceGit.ViewModels
 
             var repos = new List<RepositoryNode>();
             CollectVisibleRepository(repos, Preferences.Instance.RepositoryNodes);
+            foreach (var node in _workspaceOnlyRepos)
+            {
+                if (IsRepositoryMatched(node))
+                    repos.Add(node);
+            }
 
             var autoSelectPage = _selectedPage;
             var autoSelectRepo = _selectedRepo;
@@ -175,13 +182,54 @@ namespace SourceGit.ViewModels
                     continue;
                 }
 
-                if (_opened.Contains(node.Id))
-                    continue;
-
-                if (string.IsNullOrEmpty(_searchFilter) ||
-                    node.Id.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
-                    node.Name.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase))
+                if (!_opened.Contains(node.Id) && IsRepositoryMatched(node))
                     outs.Add(node);
+            }
+        }
+
+        private bool IsRepositoryMatched(RepositoryNode node)
+        {
+            return string.IsNullOrEmpty(_searchFilter) ||
+                node.Id.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
+                node.Name.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Repositories opened from the Submodules or Worktrees panel are not added to the
+        // repository tree; they only live in their workspace's tab list. Build lightweight
+        // nodes for them once, so they can be found (and their workspace switched to) here.
+        private void CollectWorkspaceOnlyRepositories()
+        {
+            var known = new HashSet<string>(_opened);
+            CollectRepositoryIds(known, Preferences.Instance.RepositoryNodes);
+
+            foreach (var workspace in Preferences.Instance.Workspaces)
+            {
+                foreach (var repo in workspace.Repositories)
+                {
+                    var id = repo.Replace('\\', '/').TrimEnd('/');
+                    if (!known.Add(id))
+                        continue;
+
+                    _workspaceOnlyRepos.Add(new RepositoryNode()
+                    {
+                        Id = id,
+                        Name = Path.GetFileName(id),
+                        Bookmark = 0,
+                        IsRepository = true,
+                        IsUnmanaged = true
+                    });
+                }
+            }
+        }
+
+        private static void CollectRepositoryIds(HashSet<string> outs, List<RepositoryNode> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                if (node.IsRepository)
+                    outs.Add(node.Id);
+                else
+                    CollectRepositoryIds(outs, node.SubNodes);
             }
         }
 
@@ -189,6 +237,7 @@ namespace SourceGit.ViewModels
         private HashSet<string> _opened = new HashSet<string>();
         private List<LauncherPage> _visiblePages = [];
         private List<RepositoryNode> _visibleRepos = [];
+        private List<RepositoryNode> _workspaceOnlyRepos = [];
         private string _searchFilter = string.Empty;
         private LauncherPage _selectedPage = null;
         private RepositoryNode _selectedRepo = null;
