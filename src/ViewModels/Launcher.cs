@@ -56,9 +56,7 @@ namespace SourceGit.ViewModels
             Pages = new AvaloniaList<LauncherPage>();
             AddNewTab();
 
-            var repos = ActiveWorkspace.Repositories.ToArray();
-            foreach (var repo in repos)
-                OpenRepositoryInTab(repo, null);
+            RestoreTabs(ActiveWorkspace.Repositories.ToArray());
 
             _ignoreIndexChange = false;
 
@@ -137,9 +135,7 @@ namespace SourceGit.ViewModels
             Pages.Clear();
             AddNewTab();
 
-            var repos = to.Repositories.ToArray();
-            foreach (var repo in repos)
-                OpenRepositoryInTab(repo, null);
+            RestoreTabs(to.Repositories.ToArray());
 
             var activeIdx = to.ActiveIdx;
             if (activeIdx >= 0 && activeIdx < Pages.Count)
@@ -292,17 +288,7 @@ namespace SourceGit.ViewModels
 
         public void OpenRepositoryInTab(string repo, LauncherPage page)
         {
-            var normalizedPath = repo.Replace('\\', '/').TrimEnd('/');
-            var node = Preferences.Instance.FindNode(normalizedPath) ?? new RepositoryNode
-            {
-                Id = normalizedPath,
-                Name = Path.GetFileName(normalizedPath),
-                Bookmark = 0,
-                IsRepository = true,
-                IsUnmanaged = true
-            };
-
-            OpenRepositoryInTab(node, null);
+            OpenRepositoryInTab(FindOrCreateNode(repo), null);
         }
 
         // If the repository is not open here but belongs to another workspace,
@@ -338,6 +324,76 @@ namespace SourceGit.ViewModels
                 }
             }
 
+            OpenRepositoryInPage(node, page);
+        }
+
+        // Restores the saved tabs of a workspace without opening them: each tab gets a PendingRepository that is
+        // opened when the tab is first activated (see PostActivePageChanged).
+        private void RestoreTabs(string[] repos)
+        {
+            var restored = false;
+            foreach (var repo in repos)
+            {
+                var node = FindOrCreateNode(repo);
+                if (Pages.Any(p => p.Node.Id == node.Id))
+                    continue;
+
+                if (!Models.RemoteRepo.IsRemote(node.Id))
+                {
+                    if (!Directory.Exists(node.Id))
+                    {
+                        _activePage.Notifications.Add(new Models.Notification
+                        {
+                            Group = node.Id,
+                            Message = "Repository does NOT exist any more. Please remove it.",
+                            IsError = true,
+                        });
+                        continue;
+                    }
+
+                    // Unmanaged nodes keep their name and bookmark in the git dir; load them so the tab looks right.
+                    if (node.IsUnmanaged)
+                    {
+                        var isBare = new Commands.IsBareRepository(node.Id).GetResult();
+                        var gitDir = isBare ? node.Id : GetRepositoryGitDir(node.Id);
+                        if (!string.IsNullOrEmpty(gitDir))
+                            node.LoadMinimalInfo(gitDir);
+                    }
+                }
+
+                var pending = new PendingRepository(node);
+                if (_activePage.Node.IsRepository)
+                {
+                    Pages.Add(new LauncherPage(node, null) { Data = pending });
+                }
+                else
+                {
+                    _activePage.Node = node;
+                    _activePage.Data = pending;
+                }
+
+                restored = true;
+            }
+
+            if (restored)
+                SyncWorkspaceRepositories();
+        }
+
+        private RepositoryNode FindOrCreateNode(string repo)
+        {
+            var normalizedPath = repo.Replace('\\', '/').TrimEnd('/');
+            return Preferences.Instance.FindNode(normalizedPath) ?? new RepositoryNode
+            {
+                Id = normalizedPath,
+                Name = Path.GetFileName(normalizedPath),
+                Bookmark = 0,
+                IsRepository = true,
+                IsUnmanaged = true
+            };
+        }
+
+        private void OpenRepositoryInPage(RepositoryNode node, LauncherPage page)
+        {
             if (Models.RemoteRepo.IsRemote(node.Id))
             {
                 OpenRemoteRepositoryInTab(node, page);
@@ -508,6 +564,8 @@ namespace SourceGit.ViewModels
                     _activeWorkspace.Repositories.Add(r.FullPath);
                 else if (p.Data is RemotePlaceholder ph)
                     _activeWorkspace.Repositories.Add(ph.Node.Id);
+                else if (p.Data is PendingRepository pending)
+                    _activeWorkspace.Repositories.Add(pending.Node.Id);
             }
         }
 
@@ -574,6 +632,9 @@ namespace SourceGit.ViewModels
 
         private void CloseRepositoryInTab(LauncherPage page, bool removeFromWorkspace = true)
         {
+            if (page.Data is PendingRepository pending && removeFromWorkspace)
+                _activeWorkspace.Repositories.Remove(pending.Node.Id);
+
             if (page.Data is RemotePlaceholder placeholder)
             {
                 if (removeFromWorkspace)
@@ -601,6 +662,20 @@ namespace SourceGit.ViewModels
         {
             if (_ignoreIndexChange)
                 return;
+
+            if (_activePage is { Data: PendingRepository pending })
+            {
+                // First activation of a restored tab. Opening it calls back into this method with the new data.
+                OpenRepositoryInPage(pending.Node, _activePage);
+                if (_activePage.Data is not PendingRepository)
+                    return;
+
+                // It could not be opened (the error is in the page's notifications): show the welcome page instead.
+                Welcome.Instance.ClearSearchFilter();
+                _activePage.Node = new RepositoryNode() { Id = Guid.NewGuid().ToString() };
+                _activePage.Data = Welcome.Instance;
+                SyncWorkspaceRepositories();
+            }
 
             if (_activePage is { Data: Repository repo })
                 _activeWorkspace.ActiveIdx = _activeWorkspace.Repositories.IndexOf(repo.FullPath);
