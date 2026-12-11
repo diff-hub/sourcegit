@@ -23,10 +23,12 @@ namespace SourceGit.Commands
                 proc.StartInfo = CreateGitStartInfo(true);
                 proc.Start();
 
-                while (await proc.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { Length: > 8 } line)
+                using var killOnCancel = KillOnCancel(proc);
+
+                while (await proc.StandardOutput.ReadLineAsync(CancellationToken).ConfigureAwait(false) is { Length: > 8 } line)
                     outs.Add(line);
 
-                await proc.WaitForExitAsync().ConfigureAwait(false);
+                await proc.WaitForExitAsync(CancellationToken).ConfigureAwait(false);
             }
             catch
             {

@@ -63,8 +63,10 @@ namespace SourceGit.Commands
                 proc.StartInfo = CreateGitStartInfo(true);
                 proc.Start();
 
+                using var killOnCancel = KillOnCancel(proc);
+
                 var findHead = false;
-                while (await proc.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                while (await proc.StandardOutput.ReadLineAsync(CancellationToken).ConfigureAwait(false) is { } line)
                 {
                     var parts = line.Split('\0');
                     if (parts.Length != 8)
@@ -84,11 +86,12 @@ namespace SourceGit.Commands
                         findHead = true;
                 }
 
-                await proc.WaitForExitAsync().ConfigureAwait(false);
+                await proc.WaitForExitAsync(CancellationToken).ConfigureAwait(false);
+                CancellationToken.ThrowIfCancellationRequested();
 
                 if (_markMerged && !findHead && commits.Count > 0)
                 {
-                    var set = await new QueryCurrentBranchCommitHashes(WorkingDirectory, commits[^1].CommitterTime)
+                    var set = await new QueryCurrentBranchCommitHashes(WorkingDirectory, commits[^1].CommitterTime) { CancellationToken = CancellationToken }
                         .GetResultAsync()
                         .ConfigureAwait(false);
 
@@ -101,6 +104,11 @@ namespace SourceGit.Commands
                         }
                     }
                 }
+            }
+            catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
+            {
+                // Superseded or closed. The partial output is useless.
+                commits.Clear();
             }
             catch (Exception e)
             {
