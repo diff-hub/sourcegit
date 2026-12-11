@@ -1948,12 +1948,38 @@ namespace SourceGit.ViewModels
 
         private void AutoFetchByTimer(object sender)
         {
-            if (RemoteHost is { IsOnline: false })
+            // Runs on a thread-pool thread. Decide here whether a fetch is due so the UI thread
+            // (and, for remote repositories, an SSH round trip) is only involved when one starts.
+            if (RemoteHost is { IsOnline: false } || _isAutoFetching)
                 return;
 
             try
             {
-                Dispatcher.UIThread.Invoke(AutoFetchOnUIThread);
+                if (!Preferences.Instance.EnableAutoFetch)
+                {
+                    _lastFetchTime = DateTime.Now;
+                    return;
+                }
+
+                var desire = _lastFetchTime.AddMinutes(Preferences.Instance.AutoFetchInterval);
+                if (desire > DateTime.Now)
+                    return;
+
+                var remotes = new List<string>();
+                foreach (var r in _remotes)
+                {
+                    if (!r.DisableAutoFetch)
+                        remotes.Add(r.Name);
+                }
+
+                if (remotes.Count == 0)
+                    return;
+
+                var lockFile = Path.Combine(GitDir, "index.lock");
+                if (Models.RepoFS.FileExists(lockFile))
+                    return;
+
+                Dispatcher.UIThread.Post(() => _ = AutoFetchOnUIThread(remotes));
             }
             catch
             {
@@ -1961,7 +1987,7 @@ namespace SourceGit.ViewModels
             }
         }
 
-        private async Task AutoFetchOnUIThread()
+        private async Task AutoFetchOnUIThread(List<string> remotes)
         {
             if (IsAutoFetching)
                 return;
@@ -1976,23 +2002,9 @@ namespace SourceGit.ViewModels
                     return;
                 }
 
-                var lockFile = Path.Combine(GitDir, "index.lock");
-                if (Models.RepoFS.FileExists(lockFile))
-                    return;
-
-                var now = DateTime.Now;
+                // Guard against a second queued post after a fetch has already run.
                 var desire = _lastFetchTime.AddMinutes(Preferences.Instance.AutoFetchInterval);
-                if (desire > now)
-                    return;
-
-                var remotes = new List<string>();
-                foreach (var r in _remotes)
-                {
-                    if (!r.DisableAutoFetch)
-                        remotes.Add(r.Name);
-                }
-
-                if (remotes.Count == 0)
+                if (desire > DateTime.Now)
                     return;
 
                 IsAutoFetching = true;
