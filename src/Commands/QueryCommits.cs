@@ -65,6 +65,10 @@ namespace SourceGit.Commands
 
                 using var killOnCancel = KillOnCancel(proc);
 
+                // Parent SHAs that have been seen but whose own commit line has not been read yet.
+                // Children are usually listed before their parents, so reusing these strings lets
+                // a commit's SHA and its children's parent SHAs share one instance.
+                var pendingParents = new Dictionary<string, string>();
                 var findHead = false;
                 while (await proc.StandardOutput.ReadLineAsync(CancellationToken).ConfigureAwait(false) is { } line)
                 {
@@ -72,8 +76,16 @@ namespace SourceGit.Commands
                     if (parts.Length != 8)
                         continue;
 
-                    var commit = new Models.Commit() { SHA = parts[0] };
+                    var sha = pendingParents.Remove(parts[0], out var sharedSHA) ? sharedSHA : parts[0];
+                    var commit = new Models.Commit() { SHA = sha };
                     commit.ParseParents(parts[1]);
+                    for (int i = 0; i < commit.Parents.Count; i++)
+                    {
+                        var parent = commit.Parents[i];
+                        if (!pendingParents.TryAdd(parent, parent))
+                            commit.Parents[i] = pendingParents[parent];
+                    }
+
                     commit.ParseDecorators(parts[2]);
                     commit.Author = Models.User.FindOrAdd(parts[3]);
                     commit.AuthorTime = ulong.Parse(parts[4]);
