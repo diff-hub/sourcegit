@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -67,7 +68,8 @@ namespace SourceGit.Views
                 }
                 else
                 {
-                    StartTimer();
+                    if (IsLoaded)
+                        StartTimer();
                     HorizontalAlignment = HorizontalAlignment.Center;
                 }
             }
@@ -98,27 +100,34 @@ namespace SourceGit.Views
             SetCurrentValue(TextProperty, GetDisplayText());
         }
 
+        // All loaded rows showing relative time share one ticker instead of one DispatcherTimer each.
         private void StartTimer()
         {
-            if (_refreshTimer != null)
+            if (!s_subscribers.Add(this) || s_ticker != null)
                 return;
 
-            _refreshTimer = DispatcherTimer.Run(() =>
+            s_ticker = DispatcherTimer.Run(() =>
             {
-                var text = GetDisplayText();
-                if (!text.Equals(Text, StringComparison.Ordinal))
-                    Text = text;
+                foreach (var block in new List<CommitTimeTextBlock>(s_subscribers))
+                    block.RefreshRelativeTime();
                 return true;
             }, TimeSpan.FromSeconds(10));
         }
 
         private void StopTimer()
         {
-            if (_refreshTimer != null)
+            if (s_subscribers.Remove(this) && s_subscribers.Count == 0 && s_ticker != null)
             {
-                _refreshTimer.Dispose();
-                _refreshTimer = null;
+                s_ticker.Dispose();
+                s_ticker = null;
             }
+        }
+
+        private void RefreshRelativeTime()
+        {
+            var text = GetDisplayText();
+            if (!text.Equals(Text, StringComparison.Ordinal))
+                Text = text;
         }
 
         private string GetDisplayText()
@@ -172,6 +181,7 @@ namespace SourceGit.Views
             return App.Text("Period.YearsAgo", diffYear);
         }
 
-        private IDisposable _refreshTimer = null;
+        private static readonly HashSet<CommitTimeTextBlock> s_subscribers = new();
+        private static IDisposable s_ticker = null;
     }
 }

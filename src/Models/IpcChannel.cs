@@ -49,10 +49,10 @@ namespace SourceGit.Models
                         writer.Flush();
                     }
 
+                    // No wait needed on Unix: the writer above already closed the socket, and data written to a
+                    // Unix domain socket stays queued for the server to read after the client closes and exits.
                     if (OperatingSystem.IsWindows())
                         client.WaitForPipeDrain();
-                    else
-                        Thread.Sleep(1000);
                 }
             }
             catch
