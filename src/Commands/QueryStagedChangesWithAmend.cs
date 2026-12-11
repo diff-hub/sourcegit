@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace SourceGit.Commands
 {
@@ -17,10 +18,10 @@ namespace SourceGit.Commands
             Context = repo;
         }
 
-        public List<Models.Change> GetResult()
+        public async Task<List<Models.Change>> GetResultAsync()
         {
             Args = "show --no-show-signature --format=\"%H %P\" -s HEAD";
-            var rs = ReadToEnd();
+            var rs = await ReadToEndAsync().ConfigureAwait(false);
             if (!rs.IsSuccess)
                 return [];
 
@@ -30,7 +31,7 @@ namespace SourceGit.Commands
 
             var parent = shas.Length > 1 ? shas[1] : Models.EmptyTreeHash.Guess(shas[0]);
             Args = $"diff-index --cached -M {parent}";
-            rs = ReadToEnd();
+            rs = await ReadToEndAsync().ConfigureAwait(false);
             if (!rs.IsSuccess)
                 return [];
 

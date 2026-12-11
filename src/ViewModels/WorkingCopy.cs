@@ -98,15 +98,18 @@ namespace SourceGit.ViewModels
                             return;
                         }
 
-                        CommitMessage = new Commands.QueryCommitFullMessage(_repo.FullPath, currentBranch.Head).GetResult();
+                        _ = LoadAmendCommitMessageAsync(currentBranch.Head);
+                        _ = RefreshAmendStagedAsync();
                     }
                     else
                     {
                         CommitMessage = string.Empty;
                         ResetAuthor = false;
+                        _amendStagedVersion++;
                     }
 
-                    Staged = GetStagedChanges(_cached);
+                    // While amending, the staged list is filled in when `RefreshAmendStagedAsync` completes.
+                    Staged = value ? [] : GetStagedChanges(_cached);
                     VisibleStaged = GetVisibleChanges(_staged);
                     SelectedStaged = [];
                 }
@@ -238,6 +241,12 @@ namespace SourceGit.ViewModels
             public HashSet<string> Existing { get; init; } = [];
             public string MergeMsg { get; init; }
             public string RebaseMsg { get; init; }
+            public string CherryPickHead { get; init; }
+            public string RevertHead { get; init; }
+            public string MergeHead { get; init; }
+            public string RebaseHeadName { get; init; }
+            public string RebaseStoppedSHA { get; init; }
+            public string RebaseOnto { get; init; }
         }
 
         public static InProgressProbe Probe(string gitDir)
@@ -249,13 +258,22 @@ namespace SourceGit.ViewModels
             var mergeHead = Path.Combine(gitDir, "MERGE_HEAD");
             var mergeMsg = Path.Combine(gitDir, "MERGE_MSG");
             var rebaseMsg = Path.Combine(gitDir, "rebase-merge", "message");
-            var exists = Models.RepoFS.WhichExist(cherryPickHead, rebaseMerge, rebaseApply, revertHead, mergeHead, mergeMsg, rebaseMsg);
+            var rebaseHeadName = Path.Combine(gitDir, "rebase-merge", "head-name");
+            var rebaseStoppedSHA = Path.Combine(gitDir, "rebase-merge", "stopped-sha");
+            var rebaseOnto = Path.Combine(gitDir, "rebase-merge", "onto");
+            var exists = Models.RepoFS.WhichExist(cherryPickHead, rebaseMerge, rebaseApply, revertHead, mergeHead, mergeMsg, rebaseMsg, rebaseHeadName, rebaseStoppedSHA, rebaseOnto);
 
             return new InProgressProbe()
             {
                 Existing = exists,
                 MergeMsg = exists.Contains(mergeMsg) ? TryRead(mergeMsg) : null,
                 RebaseMsg = exists.Contains(rebaseMsg) ? TryRead(rebaseMsg) : null,
+                CherryPickHead = exists.Contains(cherryPickHead) ? TryRead(cherryPickHead) : null,
+                RevertHead = exists.Contains(revertHead) ? TryRead(revertHead) : null,
+                MergeHead = exists.Contains(mergeHead) ? TryRead(mergeHead) : null,
+                RebaseHeadName = exists.Contains(rebaseHeadName) ? TryRead(rebaseHeadName) : null,
+                RebaseStoppedSHA = exists.Contains(rebaseStoppedSHA) ? TryRead(rebaseStoppedSHA) : null,
+                RebaseOnto = exists.Contains(rebaseOnto) ? TryRead(rebaseOnto) : null,
             };
 
             static string TryRead(string file)
@@ -749,7 +767,11 @@ namespace SourceGit.ViewModels
         private List<Models.Change> GetStagedChanges(List<Models.Change> cached)
         {
             if (_useAmend)
-                return new Commands.QueryStagedChangesWithAmend(_repo.FullPath).GetResult();
+            {
+                // Keep the current list until the background query returns the up-to-date one.
+                _ = RefreshAmendStagedAsync();
+                return _staged;
+            }
 
             var rs = new List<Models.Change>();
             foreach (var c in cached)
@@ -758,6 +780,49 @@ namespace SourceGit.ViewModels
                     rs.Add(c);
             }
             return rs;
+        }
+
+        private async Task LoadAmendCommitMessageAsync(string head)
+        {
+            var oldMessage = _commitMessage;
+            var message = await Task.Run(() => new Commands.QueryCommitFullMessage(_repo.FullPath, head).GetResultAsync());
+
+            // Skip stale results: amend was turned off or the user edited the message meanwhile.
+            if (_useAmend && _commitMessage == oldMessage)
+                CommitMessage = message;
+        }
+
+        private async Task RefreshAmendStagedAsync()
+        {
+            var version = ++_amendStagedVersion;
+            var staged = await Task.Run(() => new Commands.QueryStagedChangesWithAmend(_repo.FullPath).GetResultAsync());
+            if (!_useAmend || version != _amendStagedVersion)
+                return;
+
+            var visibleStaged = GetVisibleChanges(staged);
+            var selectedStaged = new List<Models.Change>();
+            var hadSelection = _selectedStaged is { Count: > 0 };
+            if (hadSelection)
+            {
+                var set = new HashSet<string>();
+                foreach (var c in _selectedStaged)
+                    set.Add(c.Path);
+
+                foreach (var c in visibleStaged)
+                {
+                    if (set.Contains(c.Path))
+                        selectedStaged.Add(c);
+                }
+            }
+
+            _isLoadingData = true;
+            Staged = staged;
+            VisibleStaged = visibleStaged;
+            SelectedStaged = selectedStaged;
+            _isLoadingData = false;
+
+            if (hadSelection)
+                UpdateDetail();
         }
 
         private void UpdateDetail()
@@ -784,13 +849,13 @@ namespace SourceGit.ViewModels
             var exists = probe.Existing;
 
             if (exists.Contains(cherryPickHead))
-                InProgressContext = new CherryPickInProgress(_repo);
+                InProgressContext = ReuseOrCreateInProgressContext($"cherry-pick:{probe.CherryPickHead}", () => new CherryPickInProgress(_repo, probe.CherryPickHead));
             else if (exists.Contains(rebaseMerge) || exists.Contains(rebaseApply))
-                InProgressContext = new RebaseInProgress(_repo);
+                InProgressContext = ReuseOrCreateInProgressContext($"rebase:{probe.RebaseHeadName}:{probe.RebaseStoppedSHA ?? "-"}:{probe.RebaseOnto}", () => new RebaseInProgress(_repo, probe.RebaseHeadName, probe.RebaseStoppedSHA, probe.RebaseOnto));
             else if (exists.Contains(revertHead))
-                InProgressContext = new RevertInProgress(_repo);
+                InProgressContext = ReuseOrCreateInProgressContext($"revert:{probe.RevertHead}", () => new RevertInProgress(_repo, probe.RevertHead));
             else if (exists.Contains(mergeHead))
-                InProgressContext = new MergeInProgress(_repo);
+                InProgressContext = ReuseOrCreateInProgressContext($"merge:{probe.MergeHead}", () => new MergeInProgress(_repo, probe.MergeHead));
             else
                 InProgressContext = null;
 
@@ -812,7 +877,33 @@ namespace SourceGit.ViewModels
                 return;
             }
 
-            CommitMessage = new Commands.QueryCommitFullMessage(_repo.FullPath, rebasing.StoppedAt.SHA).GetResult();
+            _ = LoadRebaseCommitMessageAsync(rebasing);
+        }
+
+        private InProgressContext ReuseOrCreateInProgressContext(string key, Func<InProgressContext> create)
+        {
+            if (_inProgressContext != null && _inProgressContext.Key == key)
+                return _inProgressContext;
+
+            var ctx = create();
+            ctx.Key = key;
+            return ctx;
+        }
+
+        private async Task LoadRebaseCommitMessageAsync(RebaseInProgress rebasing)
+        {
+            var oldMessage = _commitMessage;
+            await rebasing.Loaded;
+
+            var stoppedSHA = rebasing.StoppedAt?.SHA;
+            if (string.IsNullOrEmpty(stoppedSHA))
+                return;
+
+            var message = await Task.Run(() => new Commands.QueryCommitFullMessage(_repo.FullPath, stoppedSHA).GetResultAsync());
+
+            // Skip stale results: the rebase changed or the user edited the message meanwhile.
+            if (_inProgressContext == rebasing && _commitMessage == oldMessage)
+                CommitMessage = message;
         }
 
         private void SetDetail(Models.Change change, bool isUnstaged)
@@ -823,7 +914,7 @@ namespace SourceGit.ViewModels
             if (change == null)
                 DetailContext = null;
             else if (change.IsConflicted)
-                DetailContext = new Conflict(_repo, this, change);
+                DetailContext = new Conflict(_repo, this, change, _detailContext as Conflict);
             else
                 DetailContext = new DiffContext(_repo.FullPath, new Models.DiffOption(change, isUnstaged), _detailContext as DiffContext);
         }
@@ -851,6 +942,7 @@ namespace SourceGit.ViewModels
         private bool _isUnstaging = false;
         private bool _isCommitting = false;
         private bool _useAmend = false;
+        private int _amendStagedVersion = 0;
         private bool _resetAuthor = false;
         private bool _hasRemotes = false;
         private List<Models.Change> _cached = [];

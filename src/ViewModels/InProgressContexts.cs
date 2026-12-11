@@ -1,15 +1,32 @@
 ﻿using System.IO;
 using System.Threading.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace SourceGit.ViewModels
 {
-    public abstract class InProgressContext
+    /// <summary>
+    ///     Commit details are loaded in the background, the properties start with placeholders built from the SHA
+    ///     only. Contexts are reused across working-copy refreshes while their <see cref="Key"/> does not change.
+    /// </summary>
+    public abstract class InProgressContext : ObservableObject
     {
         public string Name
         {
             get;
             protected set;
         }
+
+        public string Key
+        {
+            get;
+            set;
+        }
+
+        public Task Loaded
+        {
+            get;
+            protected set;
+        } = Task.CompletedTask;
 
         public async Task ContinueAsync(CommandLog log)
         {
@@ -35,6 +52,11 @@ namespace SourceGit.ViewModels
         {
         }
 
+        protected static Task<Models.Commit> QueryCommitAsync(string repo, string sha)
+        {
+            return Task.Run(() => new Commands.QuerySingleCommit(repo, sha).GetResultAsync());
+        }
+
         protected Commands.Command _continueCmd = null;
         protected Commands.Command _skipCmd = null;
         protected Commands.Command _abortCmd = null;
@@ -44,15 +66,17 @@ namespace SourceGit.ViewModels
     {
         public Models.Commit Head
         {
-            get;
+            get => _head;
+            private set => SetProperty(ref _head, value);
         }
 
         public string HeadName
         {
-            get;
+            get => _headName;
+            private set => SetProperty(ref _headName, value);
         }
 
-        public CherryPickInProgress(Repository repo)
+        public CherryPickInProgress(Repository repo, string headSHA)
         {
             Name = "Cherry-Pick";
 
@@ -77,10 +101,23 @@ namespace SourceGit.ViewModels
                 Args = "cherry-pick --abort",
             };
 
-            var headSHA = Models.RepoFS.ReadAllText(Path.Combine(repo.GitDir, "CHERRY_PICK_HEAD")).Trim();
-            Head = new Commands.QuerySingleCommit(repo.FullPath, headSHA).GetResult() ?? new Models.Commit() { SHA = headSHA };
+            Head = new Models.Commit() { SHA = headSHA };
             HeadName = Head.GetFriendlyName();
+            Loaded = LoadAsync(repo.FullPath, headSHA);
         }
+
+        private async Task LoadAsync(string repo, string headSHA)
+        {
+            var head = await QueryCommitAsync(repo, headSHA);
+            if (head == null)
+                return;
+
+            Head = head;
+            HeadName = head.GetFriendlyName();
+        }
+
+        private Models.Commit _head = null;
+        private string _headName = string.Empty;
     }
 
     public class RebaseInProgress : InProgressContext
@@ -92,20 +129,24 @@ namespace SourceGit.ViewModels
 
         public string BaseName
         {
-            get;
+            get => _baseName;
+            private set => SetProperty(ref _baseName, value);
         }
 
         public Models.Commit StoppedAt
         {
-            get;
+            get => _stoppedAt;
+            private set => SetProperty(ref _stoppedAt, value);
         }
 
         public Models.Commit Onto
         {
-            get;
+            get => _onto;
+            private set => SetProperty(ref _onto, value);
         }
 
-        public RebaseInProgress(Repository repo)
+        /// <param name="stoppedSHA">Content of `rebase-merge/stopped-sha`, or null when that file does not exist.</param>
+        public RebaseInProgress(Repository repo, string headName, string stoppedSHA, string ontoSHA)
         {
             _gitDir = repo.GitDir;
             Name = "Rebase";
@@ -133,23 +174,22 @@ namespace SourceGit.ViewModels
                 RaiseError = false,
             };
 
-            HeadName = Models.RepoFS.ReadAllText(Path.Combine(repo.GitDir, "rebase-merge", "head-name")).Trim();
+            HeadName = headName ?? string.Empty;
             if (HeadName.StartsWith("refs/heads/"))
                 HeadName = HeadName.Substring(11);
             else if (HeadName.StartsWith("refs/tags/"))
                 HeadName = HeadName.Substring(10);
 
-            var stoppedSHAPath = Path.Combine(repo.GitDir, "rebase-merge", "stopped-sha");
-            var stoppedSHA = Models.RepoFS.FileExists(stoppedSHAPath)
-                ? Models.RepoFS.ReadAllText(stoppedSHAPath).Trim()
-                : new Commands.QueryRevisionByRefName(repo.FullPath, HeadName).GetResult();
-
             if (!string.IsNullOrEmpty(stoppedSHA))
-                StoppedAt = new Commands.QuerySingleCommit(repo.FullPath, stoppedSHA).GetResult() ?? new Models.Commit() { SHA = stoppedSHA };
+                StoppedAt = new Models.Commit() { SHA = stoppedSHA };
 
-            var ontoSHA = Models.RepoFS.ReadAllText(Path.Combine(repo.GitDir, "rebase-merge", "onto")).Trim();
-            Onto = new Commands.QuerySingleCommit(repo.FullPath, ontoSHA).GetResult() ?? new Models.Commit() { SHA = ontoSHA };
-            BaseName = Onto.GetFriendlyName();
+            if (!string.IsNullOrEmpty(ontoSHA))
+            {
+                Onto = new Models.Commit() { SHA = ontoSHA };
+                BaseName = Onto.GetFriendlyName();
+            }
+
+            Loaded = LoadAsync(repo.FullPath, stoppedSHA, ontoSHA);
         }
 
         protected override void OnAborted()
@@ -164,17 +204,46 @@ namespace SourceGit.ViewModels
             Models.RepoFS.DeleteFile(jobFile);
         }
 
+        private async Task LoadAsync(string repo, string stoppedSHA, string ontoSHA)
+        {
+            if (stoppedSHA == null)
+            {
+                var headName = HeadName;
+                stoppedSHA = await Task.Run(() => new Commands.QueryRevisionByRefName(repo, headName).GetResultAsync());
+            }
+
+            if (!string.IsNullOrEmpty(stoppedSHA))
+            {
+                var stoppedAt = await QueryCommitAsync(repo, stoppedSHA);
+                StoppedAt = stoppedAt ?? new Models.Commit() { SHA = stoppedSHA };
+            }
+
+            if (string.IsNullOrEmpty(ontoSHA))
+                return;
+
+            var onto = await QueryCommitAsync(repo, ontoSHA);
+            if (onto != null)
+            {
+                Onto = onto;
+                BaseName = onto.GetFriendlyName();
+            }
+        }
+
         private readonly string _gitDir;
+        private string _baseName = string.Empty;
+        private Models.Commit _stoppedAt = null;
+        private Models.Commit _onto = null;
     }
 
     public class RevertInProgress : InProgressContext
     {
         public Models.Commit Head
         {
-            get;
+            get => _head;
+            private set => SetProperty(ref _head, value);
         }
 
-        public RevertInProgress(Repository repo)
+        public RevertInProgress(Repository repo, string headSHA)
         {
             Name = "Revert";
 
@@ -199,29 +268,41 @@ namespace SourceGit.ViewModels
                 Args = "revert --abort",
             };
 
-            var headSHA = Models.RepoFS.ReadAllText(Path.Combine(repo.GitDir, "REVERT_HEAD")).Trim();
-            Head = new Commands.QuerySingleCommit(repo.FullPath, headSHA).GetResult() ?? new Models.Commit() { SHA = headSHA };
+            Head = new Models.Commit() { SHA = headSHA };
+            Loaded = LoadAsync(repo.FullPath, headSHA);
         }
+
+        private async Task LoadAsync(string repo, string headSHA)
+        {
+            var head = await QueryCommitAsync(repo, headSHA);
+            if (head != null)
+                Head = head;
+        }
+
+        private Models.Commit _head = null;
     }
 
     public class MergeInProgress : InProgressContext
     {
         public string Current
         {
-            get;
+            get => _current;
+            private set => SetProperty(ref _current, value);
         }
 
         public Models.Commit Source
         {
-            get;
+            get => _source;
+            private set => SetProperty(ref _source, value);
         }
 
         public string SourceName
         {
-            get;
+            get => _sourceName;
+            private set => SetProperty(ref _sourceName, value);
         }
 
-        public MergeInProgress(Repository repo)
+        public MergeInProgress(Repository repo, string sourceSHA)
         {
             Name = "Merge";
 
@@ -239,11 +320,25 @@ namespace SourceGit.ViewModels
                 Args = "merge --abort",
             };
 
-            Current = new Commands.QueryCurrentBranch(repo.FullPath).GetResult();
-
-            var sourceSHA = Models.RepoFS.ReadAllText(Path.Combine(repo.GitDir, "MERGE_HEAD")).Trim();
-            Source = new Commands.QuerySingleCommit(repo.FullPath, sourceSHA).GetResult() ?? new Models.Commit() { SHA = sourceSHA };
+            Source = new Models.Commit() { SHA = sourceSHA };
             SourceName = Source.GetFriendlyName();
+            Loaded = LoadAsync(repo.FullPath, sourceSHA);
         }
+
+        private async Task LoadAsync(string repo, string sourceSHA)
+        {
+            Current = await Task.Run(() => new Commands.QueryCurrentBranch(repo).GetResultAsync());
+
+            var source = await QueryCommitAsync(repo, sourceSHA);
+            if (source == null)
+                return;
+
+            Source = source;
+            SourceName = source.GetFriendlyName();
+        }
+
+        private string _current = string.Empty;
+        private Models.Commit _source = null;
+        private string _sourceName = string.Empty;
     }
 }
