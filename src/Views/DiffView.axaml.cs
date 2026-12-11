@@ -68,6 +68,14 @@ namespace SourceGit.Views
             e.Handled = true;
         }
 
+        private void OnShowLargeDiff(object _, RoutedEventArgs e)
+        {
+            if (DataContext is ViewModels.DiffContext vm)
+                vm.ShowLargeDiff();
+
+            e.Handled = true;
+        }
+
         private void OnOpenSubmoduleRevisionCompare(object sender, RoutedEventArgs e)
         {
             if (sender is Button { DataContext: Models.SubmoduleDiff diff } && diff.CanOpenDetails)

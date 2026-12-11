@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 using Avalonia.Media.Imaging;
 
@@ -23,7 +24,12 @@ namespace SourceGit.Models
     public class TextDiffLine
     {
         public TextDiffLineType Type { get; set; } = TextDiffLineType.None;
-        public byte[] RawContent { get; set; } = [];
+        public byte[] RawContent
+        {
+            get => _rawContent ?? Encoding.UTF8.GetBytes(Content);
+            set => _rawContent = value;
+        }
+
         public string Content { get; set; } = "";
         public int OldLineNumber { get; set; } = 0;
         public int NewLineNumber { get; set; } = 0;
@@ -42,6 +48,9 @@ namespace SourceGit.Models
             OldLineNumber = oldLine;
             NewLineNumber = newLine;
         }
+
+        // Only kept when the line is not valid UTF-8 (otherwise `Content` round-trips to the same bytes).
+        private byte[] _rawContent = null;
     }
 
     public class TextDiffSelection
@@ -602,6 +611,12 @@ namespace SourceGit.Models
 
     public class NoOrEOLChange;
 
+    public class LargeDiff
+    {
+        public long Lines { get; set; } = 0;
+        public long Size { get; set; } = 0;
+    }
+
     public class SubmoduleDiff
     {
         public string FullPath { get; set; } = string.Empty;
@@ -624,6 +639,7 @@ namespace SourceGit.Models
         public string NewMode { get; set; } = string.Empty;
         public TextDiff TextDiff { get; set; } = null;
         public LFSDiff LFSDiff { get; set; } = null;
+        public LargeDiff LargeDiff { get; set; } = null;
 
         public string FileModeChange
         {
