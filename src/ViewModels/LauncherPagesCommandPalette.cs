@@ -4,9 +4,35 @@ using System.IO;
 
 namespace SourceGit.ViewModels
 {
+    // An entry of the "Recently Used" section: a repository and the workspace it was used in.
+    public class RecentTabItem
+    {
+        public TabVisit Visit { get; }
+        public RepositoryNode Node { get; }
+        public string WorkspaceName { get; }
+
+        public RecentTabItem(TabVisit visit, bool isOtherWorkspace)
+        {
+            Visit = visit;
+            Node = Preferences.Instance.FindNode(visit.RepoId) ?? new RepositoryNode()
+            {
+                Id = visit.RepoId,
+                Name = Path.GetFileName(visit.RepoId),
+                IsRepository = true,
+            };
+            WorkspaceName = isOtherWorkspace ? visit.Workspace.Name : string.Empty;
+        }
+    }
+
     public class LauncherPagesCommandPalette : ICommandPalette
     {
-        public List<LauncherPage> VisiblePages
+        public bool IsShowingRecent
+        {
+            get;
+        } = Preferences.Instance.ShowRecentInTabSwitcher;
+
+        // LauncherPage items in "Tabs" mode, RecentTabItem items in "Recently Used" mode.
+        public List<object> VisiblePages
         {
             get => _visiblePages;
             private set => SetProperty(ref _visiblePages, value);
@@ -28,7 +54,7 @@ namespace SourceGit.ViewModels
             }
         }
 
-        public LauncherPage SelectedPage
+        public object SelectedPage
         {
             get => _selectedPage;
             set
@@ -52,10 +78,23 @@ namespace SourceGit.ViewModels
         {
             _launcher = launcher;
 
-            foreach (var page in _launcher.Pages)
+            if (IsShowingRecent)
             {
-                if (page.Node.IsRepository)
-                    _opened.Add(page.Node.Id);
+                // Open tabs not in the recent list must stay reachable through "Open Repositories".
+                var current = _launcher.ActivePage.Node;
+                if (current.IsRepository)
+                    _opened.Add(current.Id);
+
+                foreach (var visit in _launcher.GetRecentVisits(Preferences.Instance.RecentInTabSwitcherCount))
+                    _recentItems.Add(new RecentTabItem(visit, visit.Workspace != _launcher.ActiveWorkspace));
+            }
+            else
+            {
+                foreach (var page in _launcher.Pages)
+                {
+                    if (page.Node.IsRepository)
+                        _opened.Add(page.Node.Id);
+                }
             }
 
             CollectWorkspaceOnlyRepositories();
@@ -74,15 +113,17 @@ namespace SourceGit.ViewModels
             _visibleRepos.Clear();
             Close();
 
-            if (_selectedPage != null)
-                _launcher.ActivePage = _selectedPage;
+            if (_selectedPage is LauncherPage page)
+                _launcher.ActivePage = page;
+            else if (_selectedPage is RecentTabItem recent)
+                _launcher.OpenRecentVisit(recent.Visit);
             else if (_selectedRepo != null)
                 _launcher.OpenRepositoryInOwnerWorkspace(_selectedRepo);
         }
 
         private void UpdateVisible()
         {
-            var pages = new List<LauncherPage>();
+            var pages = new List<object>();
             CollectVisiblePages(pages);
 
             var repos = new List<RepositoryNode>();
@@ -91,6 +132,19 @@ namespace SourceGit.ViewModels
             {
                 if (IsRepositoryMatched(node))
                     repos.Add(node);
+            }
+
+            // In "Recently Used" mode, a repository listed above is not repeated below.
+            if (_recentItems.Count > 0)
+            {
+                var listed = new HashSet<string>();
+                foreach (var item in pages)
+                {
+                    if (item is RecentTabItem recent)
+                        listed.Add(recent.Visit.RepoId);
+                }
+
+                repos.RemoveAll(r => listed.Contains(r.Id));
             }
 
             var autoSelectPage = _selectedPage;
@@ -158,8 +212,20 @@ namespace SourceGit.ViewModels
             SelectedRepo = autoSelectRepo;
         }
 
-        private void CollectVisiblePages(List<LauncherPage> pages)
+        private void CollectVisiblePages(List<object> pages)
         {
+            if (IsShowingRecent)
+            {
+                foreach (var item in _recentItems)
+                {
+                    if (IsRepositoryMatched(item.Node) ||
+                        (!string.IsNullOrEmpty(item.WorkspaceName) && item.WorkspaceName.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase)))
+                        pages.Add(item);
+                }
+
+                return;
+            }
+
             foreach (var page in _launcher.Pages)
             {
                 if (page == _launcher.ActivePage)
@@ -235,11 +301,12 @@ namespace SourceGit.ViewModels
 
         private Launcher _launcher = null;
         private HashSet<string> _opened = new HashSet<string>();
-        private List<LauncherPage> _visiblePages = [];
+        private List<object> _visiblePages = [];
+        private List<RecentTabItem> _recentItems = [];
         private List<RepositoryNode> _visibleRepos = [];
         private List<RepositoryNode> _workspaceOnlyRepos = [];
         private string _searchFilter = string.Empty;
-        private LauncherPage _selectedPage = null;
+        private object _selectedPage = null;
         private RepositoryNode _selectedRepo = null;
     }
 }

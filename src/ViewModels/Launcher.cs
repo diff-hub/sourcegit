@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -11,6 +12,12 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace SourceGit.ViewModels
 {
+    // One use of a repository tab: which workspace it was in and which repository it showed.
+    public record TabVisit(Workspace Workspace, string RepoId);
+
+    // How a TabVisit is stored in preference.json. Workspaces have no id and their names are not unique.
+    public record SavedTabVisit(int WorkspaceIndex, string RepoId);
+
     public class Launcher : ObservableObject
     {
         public string Title
@@ -129,6 +136,8 @@ namespace SourceGit.ViewModels
             ActiveWorkspace = to;
             to.IsActive = true;
 
+            _cyclePages = null;
+
             foreach (var one in Pages)
                 CloseRepositoryInTab(one, false);
 
@@ -188,6 +197,115 @@ namespace SourceGit.ViewModels
             var activeIdx = Pages.IndexOf(_activePage);
             var prevIdx = activeIdx == 0 ? Pages.Count - 1 : activeIdx - 1;
             ActivePage = Pages[prevIdx];
+        }
+
+        // Pages of the active workspace, the most recently used first. Pages that were never
+        // activated (restored on startup) follow in tab-bar order.
+        public List<LauncherPage> GetRecentPages()
+        {
+            var pages = new List<LauncherPage>();
+            foreach (var visit in _recentVisits)
+            {
+                if (visit.Workspace != _activeWorkspace)
+                    continue;
+
+                var page = FindPage(visit.RepoId);
+                if (page != null && !pages.Contains(page))
+                    pages.Add(page);
+            }
+
+            foreach (var page in Pages)
+            {
+                if (!pages.Contains(page))
+                    pages.Add(page);
+            }
+
+            return pages;
+        }
+
+        // Recently used repositories from every workspace, the most recent first, without the active one.
+        public List<TabVisit> GetRecentVisits(int max)
+        {
+            PruneHistory();
+
+            var current = CurrentVisit();
+            var visits = new List<TabVisit>();
+            foreach (var visit in _recentVisits)
+            {
+                if (visit == current)
+                    continue;
+
+                // E.g. a worktree that was removed since.
+                if (!Models.RemoteRepo.IsRemote(visit.RepoId) && !Directory.Exists(visit.RepoId))
+                    continue;
+
+                visits.Add(visit);
+                if (visits.Count >= max)
+                    break;
+            }
+
+            return visits;
+        }
+
+        // Switches to the visit's workspace when needed, then to its tab (reopening it if it was closed).
+        public void OpenRecentVisit(TabVisit visit)
+        {
+            ActivateVisit(visit);
+        }
+
+        public void GoBackInTabHistory()
+        {
+            PruneHistory();
+
+            // The welcome page is not part of the history: going back from it returns to the last repository.
+            var idx = CurrentVisit() == null ? _navIndex : _navIndex - 1;
+            if (idx >= 0)
+                NavigateTabHistory(idx);
+        }
+
+        public void GoForwardInTabHistory()
+        {
+            PruneHistory();
+            if (_navIndex >= 0 && _navIndex < _navHistory.Count - 1)
+                NavigateTabHistory(_navIndex + 1);
+        }
+
+        // Ctrl+Tab in "last used" mode. The first call snapshots the recently used order; each further call
+        // (while Ctrl is held) moves one step deeper. EndRecentTabCycle commits the reached tab as the latest one.
+        public void CycleRecentTabs(bool backward)
+        {
+            if (_cyclePages == null)
+            {
+                var pages = GetRecentPages();
+                pages.Remove(_activePage);
+                pages.Insert(0, _activePage);
+                _cyclePages = pages;
+                _cycleIdx = 0;
+            }
+
+            var count = _cyclePages.Count;
+            for (var i = 0; i < count - 1; i++)
+            {
+                _cycleIdx = backward ? (_cycleIdx + count - 1) % count : (_cycleIdx + 1) % count;
+                var page = _cyclePages[_cycleIdx];
+                if (!Pages.Contains(page))
+                    continue;
+
+                _isCyclingRecentTabs = true;
+                ActivePage = page;
+                _isCyclingRecentTabs = false;
+                return;
+            }
+        }
+
+        public void EndRecentTabCycle()
+        {
+            if (_cyclePages == null)
+                return;
+
+            _cyclePages = null;
+            if (_activePage != null)
+                RecordTabVisit(_activePage);
         }
 
         public void CloseTab(LauncherPage page)
@@ -305,10 +423,16 @@ namespace SourceGit.ViewModels
                     w != _activeWorkspace && w.Repositories.Any(r => Normalize(r) == id));
 
                 if (owner != null)
+                {
+                    // The tab restored by the switch is only a step on the way: keep it out of the history.
+                    _suppressVisitRecording = true;
                     SwitchWorkspace(owner);
+                    _suppressVisitRecording = false;
+                }
             }
 
             OpenRepositoryInTab(node, null);
+            RecordTabVisit(_activePage);
 
             static string Normalize(string path) => path.Replace('\\', '/').TrimEnd('/');
         }
@@ -714,7 +838,124 @@ namespace SourceGit.ViewModels
 
             Title = builder.ToString();
             CommandPalette = null;
+
+            if (!_isCyclingRecentTabs)
+                RecordTabVisit(_activePage);
         }
+
+        private void RecordTabVisit(LauncherPage page)
+        {
+            if (_suppressVisitRecording || page is not { Node.IsRepository: true })
+                return;
+
+            var visit = new TabVisit(_activeWorkspace, page.Node.Id);
+            _recentVisits.Remove(visit);
+            _recentVisits.Insert(0, visit);
+            if (_recentVisits.Count > MaxTabHistory)
+                _recentVisits.RemoveAt(_recentVisits.Count - 1);
+
+            if (_isNavigatingTabHistory)
+                return;
+
+            if (_navIndex >= 0 && _navHistory[_navIndex] == visit)
+                return;
+
+            // Like a browser: visiting a tab after going back drops the forward entries.
+            if (_navIndex < _navHistory.Count - 1)
+                _navHistory.RemoveRange(_navIndex + 1, _navHistory.Count - _navIndex - 1);
+
+            _navHistory.Add(visit);
+            if (_navHistory.Count > MaxTabHistory)
+                _navHistory.RemoveAt(0);
+
+            _navIndex = _navHistory.Count - 1;
+        }
+
+        private void NavigateTabHistory(int idx)
+        {
+            _navIndex = idx;
+            _isNavigatingTabHistory = true;
+            ActivateVisit(_navHistory[idx]);
+            _isNavigatingTabHistory = false;
+        }
+
+        private void ActivateVisit(TabVisit visit)
+        {
+            if (visit.Workspace != _activeWorkspace)
+            {
+                _suppressVisitRecording = true;
+                SwitchWorkspace(visit.Workspace);
+                _suppressVisitRecording = false;
+            }
+
+            _suppressVisitRecording = true;
+            var page = FindPage(visit.RepoId);
+            if (page != null)
+                ActivePage = page;
+            else
+                OpenRepositoryInTab(visit.RepoId, null);
+            _suppressVisitRecording = false;
+
+            RecordTabVisit(_activePage);
+        }
+
+        private LauncherPage FindPage(string repoId)
+        {
+            foreach (var page in Pages)
+            {
+                if (page.Node.Id == repoId)
+                    return page;
+            }
+
+            return null;
+        }
+
+        private TabVisit CurrentVisit()
+        {
+            return _activePage is { Node.IsRepository: true } ? new TabVisit(_activeWorkspace, _activePage.Node.Id) : null;
+        }
+
+        // Forgets deleted workspaces everywhere. Back/forward also skips tabs that were closed since; the
+        // recently used list keeps them, so they can be reopened from the tab switcher.
+        private void PruneHistory()
+        {
+            var workspaces = Preferences.Instance.Workspaces;
+            _recentVisits.RemoveAll(v => !workspaces.Contains(v.Workspace));
+
+            var kept = new List<TabVisit>();
+            var newIdx = -1;
+            for (var i = 0; i < _navHistory.Count; i++)
+            {
+                var visit = _navHistory[i];
+                if (IsVisitOpen(visit) && (kept.Count == 0 || kept[^1] != visit))
+                    kept.Add(visit);
+
+                if (i == _navIndex)
+                    newIdx = kept.Count - 1;
+            }
+
+            _navHistory = kept;
+            _navIndex = newIdx < 0 && kept.Count > 0 ? 0 : newIdx;
+        }
+
+        private bool IsVisitOpen(TabVisit visit)
+        {
+            if (!Preferences.Instance.Workspaces.Contains(visit.Workspace))
+                return false;
+
+            if (visit.Workspace == _activeWorkspace)
+                return FindPage(visit.RepoId) != null;
+
+            foreach (var repo in visit.Workspace.Repositories)
+            {
+                if (repo.Replace('\\', '/').TrimEnd('/') == visit.RepoId)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private const int MaxTabHistory = 100;
 
         private Workspace _activeWorkspace;
         private LauncherPage _activePage;
@@ -722,5 +963,13 @@ namespace SourceGit.ViewModels
         private bool _isWindowMinimized;
         private string _title = string.Empty;
         private ICommandPalette _commandPalette;
+        private readonly List<TabVisit> _recentVisits = Preferences.Instance.RecentVisits;
+        private List<TabVisit> _navHistory = [];
+        private bool _suppressVisitRecording;
+        private int _navIndex = -1;
+        private bool _isNavigatingTabHistory;
+        private bool _isCyclingRecentTabs;
+        private List<LauncherPage> _cyclePages;
+        private int _cycleIdx;
     }
 }

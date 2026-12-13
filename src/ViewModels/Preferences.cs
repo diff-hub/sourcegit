@@ -26,6 +26,7 @@ namespace SourceGit.ViewModels
                 _instance.PrepareShellOrTerminal();
                 _instance.PrepareExternalDiffMergeTool();
                 _instance.PrepareWorkspaces();
+                _instance.PrepareRecentVisits();
                 Models.RemoteHost.RegisterLoaded(_instance.RemoteHosts);
 
                 return _instance;
@@ -174,6 +175,24 @@ namespace SourceGit.ViewModels
         {
             get => _useFixedTabWidth;
             set => SetProperty(ref _useFixedTabWidth, value);
+        }
+
+        public bool ShowRecentInTabSwitcher
+        {
+            get => _showRecentInTabSwitcher;
+            set => SetProperty(ref _showRecentInTabSwitcher, value);
+        }
+
+        public int RecentInTabSwitcherCount
+        {
+            get => _recentInTabSwitcherCount;
+            set => SetProperty(ref _recentInTabSwitcherCount, Math.Clamp(value, 1, 30));
+        }
+
+        public bool CtrlTabSwitchesToLastUsedTab
+        {
+            get => _ctrlTabSwitchesToLastUsedTab;
+            set => SetProperty(ref _ctrlTabSwitchesToLastUsedTab, value);
         }
 
         public bool UseAutoHideScrollBars
@@ -494,6 +513,31 @@ namespace SourceGit.ViewModels
             set;
         } = [];
 
+        // Recently used repositories of all workspaces, the most recent first. Maintained by Launcher.
+        [JsonIgnore]
+        public List<TabVisit> RecentVisits
+        {
+            get;
+        } = [];
+
+        // Only for (de)serialization. Built on demand, so the indices always match the saved workspaces.
+        public List<SavedTabVisit> SavedRecentVisits
+        {
+            get
+            {
+                var saved = new List<SavedTabVisit>();
+                foreach (var visit in RecentVisits)
+                {
+                    var idx = Workspaces.IndexOf(visit.Workspace);
+                    if (idx >= 0)
+                        saved.Add(new SavedTabVisit(idx, visit.RepoId));
+                }
+
+                return saved;
+            }
+            set => _loadedRecentVisits = value;
+        }
+
         public List<Workspace> Workspaces
         {
             get;
@@ -732,6 +776,17 @@ namespace SourceGit.ViewModels
             }
         }
 
+        private void PrepareRecentVisits()
+        {
+            foreach (var saved in _loadedRecentVisits ?? [])
+            {
+                if (saved is { RepoId: not null } && saved.WorkspaceIndex >= 0 && saved.WorkspaceIndex < Workspaces.Count)
+                    RecentVisits.Add(new TabVisit(Workspaces[saved.WorkspaceIndex], saved.RepoId));
+            }
+
+            _loadedRecentVisits = null;
+        }
+
         private void PrepareWorkspaces()
         {
             if (Workspaces.Count == 0)
@@ -837,6 +892,10 @@ namespace SourceGit.ViewModels
         private int _subjectGuideLength = 50;
         private bool _useFixedTabWidth = true;
         private bool _useAutoHideScrollBars = true;
+        private List<SavedTabVisit> _loadedRecentVisits = null;
+        private bool _showRecentInTabSwitcher = false;
+        private int _recentInTabSwitcherCount = 8;
+        private bool _ctrlTabSwitchesToLastUsedTab = false;
         private bool _useGitHubStyleAvatar = true;
         private bool _showAuthorTimeInGraph = false;
         private bool _showChildren = false;

@@ -60,6 +60,11 @@ namespace SourceGit.Views
             InitializeComponent();
             PositionChanged += OnPositionChanged;
 
+            // Tunnel + handledEventsToo: child controls must not swallow these before the window sees them.
+            AddHandler(PointerReleasedEvent, OnTabHistoryPointerReleased, RoutingStrategies.Tunnel, true);
+            AddHandler(KeyUpEvent, OnRecentTabCycleKeyUp, RoutingStrategies.Tunnel, true);
+            Deactivated += (_, _) => (DataContext as ViewModels.Launcher)?.EndRecentTabCycle();
+
             var layout = ViewModels.Preferences.Instance.Layout;
             Width = layout.LauncherWidth;
             Height = layout.LauncherHeight;
@@ -145,6 +150,10 @@ namespace SourceGit.Views
         {
             if (DataContext is not ViewModels.Launcher vm)
                 return;
+
+            // Any other key ends a Ctrl+Tab "last used" cycle, so e.g. Ctrl+W never acts on a stale snapshot.
+            if (e.Key is not (Key.Tab or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift))
+                vm.EndRecentTabCycle();
 
             // Check for AltGr (which is detected as Ctrl+Alt)
             bool isAltGr = e.KeyModifiers.HasFlag(KeyModifiers.Control) &&
@@ -253,7 +262,10 @@ namespace SourceGit.Views
                 if ((OperatingSystem.IsMacOS() && e.KeyModifiers.HasFlag(KeyModifiers.Alt) && e.Key == Key.Right) ||
                     (!OperatingSystem.IsMacOS() && !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && e.Key == Key.Tab))
                 {
-                    vm.GotoNextTab();
+                    if (!OperatingSystem.IsMacOS() && ViewModels.Preferences.Instance.CtrlTabSwitchesToLastUsedTab)
+                        vm.CycleRecentTabs(false);
+                    else
+                        vm.GotoNextTab();
                     e.Handled = true;
                     return;
                 }
@@ -261,7 +273,10 @@ namespace SourceGit.Views
                 if ((OperatingSystem.IsMacOS() && e.KeyModifiers.HasFlag(KeyModifiers.Alt) && e.Key == Key.Left) ||
                     (!OperatingSystem.IsMacOS() && e.KeyModifiers.HasFlag(KeyModifiers.Shift) && e.Key == Key.Tab))
                 {
-                    vm.GotoPrevTab();
+                    if (!OperatingSystem.IsMacOS() && ViewModels.Preferences.Instance.CtrlTabSwitchesToLastUsedTab)
+                        vm.CycleRecentTabs(true);
+                    else
+                        vm.GotoPrevTab();
                     e.Handled = true;
                     return;
                 }
@@ -422,6 +437,29 @@ namespace SourceGit.Views
             }
 
             e.Handled = true;
+        }
+
+        private void OnTabHistoryPointerReleased(object sender, PointerReleasedEventArgs e)
+        {
+            if (DataContext is not ViewModels.Launcher vm || vm.CommandPalette != null)
+                return;
+
+            if (e.InitialPressMouseButton == MouseButton.XButton1)
+            {
+                vm.GoBackInTabHistory();
+                e.Handled = true;
+            }
+            else if (e.InitialPressMouseButton == MouseButton.XButton2)
+            {
+                vm.GoForwardInTabHistory();
+                e.Handled = true;
+            }
+        }
+
+        private void OnRecentTabCycleKeyUp(object sender, KeyEventArgs e)
+        {
+            if (e.Key is Key.LeftCtrl or Key.RightCtrl && DataContext is ViewModels.Launcher vm)
+                vm.EndRecentTabCycle();
         }
 
         private void OnOpenPagesCommandPalette(object sender, RoutedEventArgs e)

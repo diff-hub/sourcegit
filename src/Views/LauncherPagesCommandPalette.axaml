@@ -40,12 +40,18 @@
       </TextBox.InnerRightContent>
     </TextBox>
 
-    <TextBlock Grid.Row="1"
-               Margin="6,8,0,4"
-               Text="{DynamicResource Text.Launcher.Pages}"
-               FontWeight="Bold"
-               Foreground="{DynamicResource Brush.FG2}"
-               IsVisible="{Binding VisiblePages, Converter={x:Static c:ListConverters.IsNotNullOrEmpty}}"/>
+    <Panel Grid.Row="1"
+           Margin="6,8,0,4"
+           IsVisible="{Binding VisiblePages, Converter={x:Static c:ListConverters.IsNotNullOrEmpty}}">
+      <TextBlock Text="{DynamicResource Text.Launcher.Pages}"
+                 FontWeight="Bold"
+                 Foreground="{DynamicResource Brush.FG2}"
+                 IsVisible="{Binding !IsShowingRecent}"/>
+      <TextBlock Text="{DynamicResource Text.Launcher.RecentPages}"
+                 FontWeight="Bold"
+                 Foreground="{DynamicResource Brush.FG2}"
+                 IsVisible="{Binding IsShowingRecent}"/>
+    </Panel>
 
     <v:ListBoxEx Grid.Row="2"
                  x:Name="PageListBox"
@@ -82,7 +88,7 @@
         </ItemsPanelTemplate>
       </ListBox.ItemsPanel>
 
-      <ListBox.ItemTemplate>
+      <ListBox.DataTemplates>
         <DataTemplate DataType="vm:LauncherPage">
           <Grid ColumnDefinitions="Auto,6,*" Background="Transparent" Tapped="OnItemTapped">
             <Path Grid.Column="0"
@@ -109,7 +115,35 @@
                        IsHitTestVisible="False"/>
           </Grid>
         </DataTemplate>
-      </ListBox.ItemTemplate>
+
+        <DataTemplate DataType="vm:RecentTabItem">
+          <Grid ColumnDefinitions="Auto,6,*,Auto" Background="Transparent" Tapped="OnItemTapped" ToolTip.Tip="{Binding Node.Id, Mode=OneWay}">
+            <Path Grid.Column="0"
+                  Width="12" Height="12"
+                  Fill="{Binding Node.Bookmark, Converter={x:Static c:IntConverters.ToBookmarkBrush}}"
+                  Data="{StaticResource Icons.Bookmark}"
+                  IsHitTestVisible="False"/>
+            <TextBlock Grid.Column="2"
+                       VerticalAlignment="Center"
+                       Text="{Binding Node.Name}"
+                       TextTrimming="CharacterEllipsis"
+                       IsHitTestVisible="False"/>
+            <Border Grid.Column="3"
+                    Margin="8,0,0,0"
+                    Padding="6,0"
+                    Height="18"
+                    CornerRadius="9"
+                    Background="{DynamicResource Brush.Border0}"
+                    IsVisible="{Binding WorkspaceName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    IsHitTestVisible="False">
+              <TextBlock VerticalAlignment="Center"
+                         FontSize="11"
+                         Foreground="{DynamicResource Brush.FG2}"
+                         Text="{Binding WorkspaceName}"/>
+            </Border>
+          </Grid>
+        </DataTemplate>
+      </ListBox.DataTemplates>
     </v:ListBoxEx>
 
     <TextBlock Grid.Row="3"
